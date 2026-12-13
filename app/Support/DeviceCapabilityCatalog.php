@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Enums\DisplayFont;
+use App\Enums\ImageFit;
+use App\Enums\ImagePosition;
 use App\Services\DisplayPayload;
 
 /**
@@ -58,12 +60,18 @@ final class DeviceCapabilityCatalog
                         'image_url' => ['type' => 'string', 'required' => true, 'max' => 2048],
                         'duration' => ['type' => 'integer', 'required' => false, 'min' => 0, 'max' => 86400],
                         'priority' => ['type' => 'string', 'enum' => ['normal', 'high'], 'default' => 'normal'],
+                        'fit' => ['type' => 'string', 'required' => false, 'enum' => ImageFit::choices(), 'default' => ImageFit::DEFAULT],
+                        'position' => ['type' => 'string', 'required' => false, 'enum' => ImagePosition::choices(), 'default' => ImagePosition::DEFAULT],
+                        'background' => ['type' => 'string', 'required' => false, 'max' => 32, 'format' => 'color'],
                     ],
                     'payload' => [
                         'type' => 'image',
                         'content' => '{{image_url}}',
                         'priority' => '{{priority}}',
                         'duration' => '{{duration?}}',
+                        'fit' => '{{fit?}}',
+                        'position' => '{{position?}}',
+                        'background' => '{{background?}}',
                     ],
                 ],
                 'color' => [
