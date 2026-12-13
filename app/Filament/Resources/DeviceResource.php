@@ -12,6 +12,8 @@ use App\Models\Device;
 use App\Models\User;
 use App\Services\DeviceCommandService;
 use App\Services\DisplayCommandService;
+use App\Services\DisplayImageConverter;
+use App\Services\DisplayImageStore;
 use App\Services\DisplayPayload;
 use App\Support\DeviceCapabilityCatalog;
 use Filament\Forms;
@@ -20,6 +22,8 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use RuntimeException;
 use Throwable;
 
 class DeviceResource extends Resource
@@ -273,10 +277,16 @@ class DeviceResource extends Resource
                     ->icon('heroicon-o-photo')
                     ->visible(fn (Device $record): bool => in_array('image', $record->commandNames(), true))
                     ->form([
+                        Forms\Components\FileUpload::make('file')
+                            ->label('Fichier')
+                            ->helperText('PNG, JPEG, GIF, WebP ou SVG, 12 Mo maximum (5 Mo pour une animation). Écran : 448 × 128 pixels.')
+                            ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'])
+                            ->maxSize(DisplayImageConverter::MAX_BYTES / 1024)
+                            ->storeFiles(false),
                         Forms\Components\TextInput::make('image_url')
                             ->label('Adresse de l\'image')
-                            ->helperText('PNG, JPEG, GIF (fixe) ou WebP. Écran : 448 × 128 pixels.')
-                            ->required()
+                            ->helperText('PNG, JPEG, GIF ou WebP. Inutile si vous choisissez un fichier.')
+                            ->requiredWithout('file')
                             ->url()
                             ->maxLength(2048),
                         Forms\Components\Select::make('fit')
@@ -306,12 +316,14 @@ class DeviceResource extends Resource
                             ->options(['normal' => 'normal', 'high' => 'high'])
                             ->default('normal'),
                     ])
-                    ->action(function (Device $record, array $data): void {
+                    ->action(function (Device $record, array $data, Tables\Actions\Action $action): void {
+                        $fit = ImageFit::tryFrom((string) ($data['fit'] ?? ''));
+
                         self::sendPayload($record, DisplayPayload::image(
-                            $data['image_url'],
+                            self::hostUploadedImage($data['file'] ?? null, $fit, $action) ?? $data['image_url'],
                             filled($data['duration'] ?? null) ? (int) $data['duration'] : null,
                             DisplayPriority::from($data['priority'] ?? 'normal'),
-                            ImageFit::tryFrom((string) ($data['fit'] ?? '')),
+                            $fit,
                             ImagePosition::tryFrom((string) ($data['position'] ?? '')),
                             $data['background'] ?? null,
                         ));
@@ -362,6 +374,26 @@ class DeviceResource extends Resource
             'create' => Pages\CreateDevice::route('/create'),
             'edit' => Pages\EditDevice::route('/{record}/edit'),
         ];
+    }
+
+    /**
+     * Convertit et héberge le fichier choisi ; s'il est refusé, garde le formulaire ouvert.
+     */
+    private static function hostUploadedImage(
+        ?TemporaryUploadedFile $file,
+        ?ImageFit $fit,
+        Tables\Actions\Action $action,
+    ): ?string {
+        if ($file === null) {
+            return null;
+        }
+
+        try {
+            return app(DisplayImageStore::class)->store((string) $file->get(), $fit);
+        } catch (RuntimeException $e) {
+            Notification::make()->title('Image refusée')->body($e->getMessage())->danger()->send();
+            $action->halt();
+        }
     }
 
     private static function sendPayload(Device $device, DisplayPayload $payload): void

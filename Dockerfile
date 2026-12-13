@@ -3,9 +3,11 @@
 FROM php:8.3.37-fpm-bookworm AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git unzip curl libpq-dev libzip-dev libpng-dev libonig-dev libicu-dev \
+        git unzip curl libpq-dev libzip-dev libpng-dev libjpeg62-turbo-dev libwebp-dev libonig-dev libicu-dev \
+        librsvg2-bin fonts-dejavu-core \
         $PHPIZE_DEPS \
-    && docker-php-ext-install -j$(nproc) pdo_pgsql pgsql mbstring zip bcmath pcntl intl \
+    && docker-php-ext-configure gd --with-jpeg --with-webp \
+    && docker-php-ext-install -j$(nproc) pdo_pgsql pgsql mbstring zip bcmath pcntl intl gd exif \
     && pecl install redis \
     && docker-php-ext-enable redis \
     && apt-get purge -y --auto-remove $PHPIZE_DEPS \
