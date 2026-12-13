@@ -43,6 +43,8 @@ Payload JSON **exact** :
 
 `duration` et `priority` sont optionnels (`priority` défaut `normal`).
 
+`type=text` accepte aussi `font_size` (8 à 128) et `font` (`default`, `sans`, `sans-bold`, `serif`, `serif-bold`, `mono`, `mono-bold`) et `color` (`[r,g,b]`, `#RRGGBB`, `#RGB` ou `r,g,b`). Absents, ou `font` à `default`, l'écran applique les valeurs `text.font_size`, `text.font` et `text.color` de son `config.yaml`.
+
 ## Tools MCP
 
 Endpoint : `POST /mcp/led-display` (middleware `auth:api`)
@@ -50,7 +52,7 @@ Endpoint : `POST /mcp/led-display` (middleware `auth:api`)
 | Tool | Rôle |
 |------|------|
 | `ListDevices` | devices accessibles à l'utilisateur |
-| `DisplaySendText` | publie `type=text` |
+| `DisplaySendText` | publie `type=text` (`font_size`, `font` et `color` optionnels) |
 | `DisplaySendImage` | publie `type=image` |
 | `DisplaySetColor` | publie `type=color` |
 | `DisplayClear` | publie `type=clear` |

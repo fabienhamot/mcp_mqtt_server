@@ -3,10 +3,12 @@
 namespace App\Mcp\Tools;
 
 use App\Mcp\Concerns\RespondsWithJson;
+use App\Enums\DisplayFont;
 use App\Enums\DisplayPriority;
 use App\Services\DisplayCommandService;
 use App\Services\DisplayPayload;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Validation\Rule;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -17,7 +19,7 @@ use RuntimeException;
 use Throwable;
 
 #[Name('DisplaySendText')]
-#[Description('Affiche un texte sur un écran LED. Publie un payload MQTT {type:text, content, duration?, priority}.')]
+#[Description('Affiche un texte sur un écran LED. Publie un payload MQTT {type:text, content, duration?, priority, font_size?, font?, color?}. Sans font_size, font ni color, l\'écran applique ses valeurs par défaut.')]
 #[IsIdempotent]
 class DisplaySendTextTool extends Tool
 {
@@ -42,15 +44,19 @@ class DisplaySendTextTool extends Tool
             'scroll' => ['nullable', 'boolean'],
             'duration' => ['nullable', 'integer', 'min:0', 'max:86400'],
             'priority' => ['nullable', 'string', 'in:normal,high'],
+            'font_size' => ['nullable', 'integer', 'between:'.DisplayPayload::MIN_FONT_SIZE.','.DisplayPayload::MAX_FONT_SIZE],
+            'font' => ['nullable', 'string', Rule::in(DisplayFont::choices())],
         ], [
             'device_id.required' => 'Indiquez device_id (utilisez ListDevices pour le découvrir).',
             'text.required' => 'Indiquez le texte à afficher.',
             'priority.in' => 'priority doit être "normal" ou "high".',
+            'font_size.between' => 'font_size doit être compris entre :min et :max.',
+            'font.in' => 'font doit être : '.implode(', ', DisplayFont::choices()).'.',
         ]);
 
-        // color / scroll sont acceptés pour l'agent mais hors contrat MQTT Pi :
-        // seul le format strict {type,content,duration?,priority} est publié.
-        // TODO: si le firmware Pi ajoute color/scroll pour type=text, les inclure ici.
+        // scroll est accepté pour l'agent mais hors contrat MQTT :
+        // seul le format strict {type,content,duration?,priority,font_size?,font?,color?} est publié.
+        // TODO: si le firmware Pi ajoute scroll pour type=text, l'inclure ici.
 
         try {
             $priority = DisplayPriority::from($validated['priority'] ?? DisplayPriority::Normal->value);
@@ -58,6 +64,9 @@ class DisplaySendTextTool extends Tool
                 $validated['text'],
                 $validated['duration'] ?? null,
                 $priority,
+                isset($validated['font_size']) ? (int) $validated['font_size'] : null,
+                DisplayFont::tryFrom($validated['font'] ?? DisplayFont::DEFAULT),
+                $validated['color'] ?? null,
             );
 
             $result = $this->commands->send($user, (int) $validated['device_id'], $payload);
@@ -70,7 +79,6 @@ class DisplaySendTextTool extends Tool
                 'payload' => $result['payload'],
                 'log_id' => $result['log_id'],
                 'ignored_optional' => array_filter([
-                    'color' => $validated['color'] ?? null,
                     'scroll' => $validated['scroll'] ?? null,
                 ]),
             ]);
@@ -94,11 +102,19 @@ class DisplaySendTextTool extends Tool
                 ->description('Texte à afficher sur l\'écran.')
                 ->required(),
             'color' => $schema->string()
-                ->description('Couleur optionnelle (non publiée MQTT tant que le firmware Pi ne la gère pas pour type=text). Hex ou r,g,b.'),
+                ->description('Couleur du texte (optionnel) : #RRGGBB, #RGB ou r,g,b. Absent : couleur réglée sur l\'écran.'),
             'scroll' => $schema->boolean()
                 ->description('Défilement optionnel (non publié MQTT pour l\'instant).'),
             'duration' => $schema->integer()
                 ->description('Durée d\'affichage en secondes (optionnel).'),
+            'font_size' => $schema->integer()
+                ->min(DisplayPayload::MIN_FONT_SIZE)
+                ->max(DisplayPayload::MAX_FONT_SIZE)
+                ->description('Taille du texte en pixels (optionnel, l\'écran fait 128 px de haut). Absent : taille réglée sur l\'écran.'),
+            'font' => $schema->string()
+                ->enum(DisplayFont::choices())
+                ->description('Police (optionnel). "default" : police réglée sur l\'écran.')
+                ->default(DisplayFont::DEFAULT),
             'priority' => $schema->string()
                 ->enum(['normal', 'high'])
                 ->description('Priorité du message.')

@@ -190,6 +190,12 @@ class DeviceCommandService
         if (isset($rules['max']) && mb_strlen($str) > (int) $rules['max']) {
             throw new InvalidArgumentException("Paramètre {$name} trop long (max {$rules['max']}).");
         }
+        if (($rules['format'] ?? null) === 'color') {
+            $str = trim($str);
+            if (! DisplayPayload::isValidColor($str)) {
+                throw new InvalidArgumentException("Paramètre {$name} doit être #RRGGBB, #RGB ou r,g,b.");
+            }
+        }
 
         return $str;
     }

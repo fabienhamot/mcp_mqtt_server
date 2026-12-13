@@ -3,20 +3,30 @@
 namespace App\Services;
 
 use App\Enums\DisplayAction;
+use App\Enums\DisplayFont;
 use App\Enums\DisplayPriority;
 use InvalidArgumentException;
 
 /**
  * Payload MQTT strictement conforme au contrat Raspberry Pi :
  * {"type":"text"|"image"|"color"|"clear","content":"...","duration"?:int,"priority":"normal"|"high"}
+ * type=text accepte aussi "font_size"?:int, "font"?:string et "color"?:[r,g,b] ; absents, le Pi applique son config.yaml.
  */
 final class DisplayPayload
 {
+    public const MIN_FONT_SIZE = 8;
+
+    public const MAX_FONT_SIZE = 128;
+
     private function __construct(
         public readonly DisplayAction $type,
         public readonly string $content,
         public readonly ?int $duration = null,
         public readonly DisplayPriority $priority = DisplayPriority::Normal,
+        public readonly ?int $fontSize = null,
+        public readonly ?DisplayFont $font = null,
+        /** @var array{int, int, int}|null */
+        public readonly ?array $textColor = null,
     ) {
         if (! in_array($type, [DisplayAction::Text, DisplayAction::Image, DisplayAction::Color, DisplayAction::Clear], true)) {
             throw new InvalidArgumentException("Type MQTT non supporté : {$type->value}");
@@ -25,12 +35,21 @@ final class DisplayPayload
         if ($duration !== null && $duration < 0) {
             throw new InvalidArgumentException('duration doit être un entier >= 0.');
         }
+
+        if ($fontSize !== null && ($fontSize < self::MIN_FONT_SIZE || $fontSize > self::MAX_FONT_SIZE)) {
+            throw new InvalidArgumentException(
+                'font_size doit être compris entre '.self::MIN_FONT_SIZE.' et '.self::MAX_FONT_SIZE.'.'
+            );
+        }
     }
 
     public static function text(
         string $text,
         ?int $duration = null,
         DisplayPriority $priority = DisplayPriority::Normal,
+        ?int $fontSize = null,
+        ?DisplayFont $font = null,
+        ?string $color = null,
     ): self {
         $text = trim($text);
 
@@ -38,7 +57,7 @@ final class DisplayPayload
             throw new InvalidArgumentException('Le texte à afficher ne peut pas être vide.');
         }
 
-        return new self(DisplayAction::Text, $text, $duration, $priority);
+        return new self(DisplayAction::Text, $text, $duration, $priority, $fontSize, $font, self::parseColor($color));
     }
 
     public static function image(
@@ -87,7 +106,34 @@ final class DisplayPayload
     }
 
     /**
-     * @return array{type: string, content: string, priority: string, duration?: int}
+     * @return array{int, int, int}|null
+     */
+    private static function parseColor(?string $color): ?array
+    {
+        $color = trim((string) $color);
+
+        if ($color === '') {
+            return null;
+        }
+
+        if (! self::isValidColor($color)) {
+            throw new InvalidArgumentException(
+                'color doit être un hex (#RRGGBB / #RGB) ou "r,g,b" (0-255).'
+            );
+        }
+
+        if (! str_starts_with($color, '#')) {
+            return array_map('intval', explode(',', $color));
+        }
+
+        $hex = substr($color, 1);
+        $pairs = strlen($hex) === 3 ? array_map(fn (string $c): string => $c.$c, str_split($hex)) : str_split($hex, 2);
+
+        return array_map('hexdec', $pairs);
+    }
+
+    /**
+     * @return array{type: string, content: string, priority: string, duration?: int, font_size?: int, font?: string, color?: array{int, int, int}}
      */
     public function toArray(): array
     {
@@ -99,6 +145,18 @@ final class DisplayPayload
 
         if ($this->duration !== null) {
             $payload['duration'] = $this->duration;
+        }
+
+        if ($this->fontSize !== null) {
+            $payload['font_size'] = $this->fontSize;
+        }
+
+        if ($this->font !== null) {
+            $payload['font'] = $this->font->value;
+        }
+
+        if ($this->textColor !== null) {
+            $payload['color'] = $this->textColor;
         }
 
         return $payload;
