@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Attributes\Version;
 
 #[Name('LED Display Server')]
 #[Version('1.1.0')]
-#[Instructions('Serveur domotique MQTT. Auth OAuth Passport requise. 1) ListDevices pour découvrir id, type et capabilities.commands. 2) InvokeDeviceCommand(device_id, command, params) pour toute commande déclarée. Les tools DisplaySendText/Image/SetColor/Clear restent disponibles pour les écrans led_display. DisplayGetStatus lit le dernier statut connu.')]
+#[Instructions('Serveur domotique MQTT. Auth OAuth Passport requise. 1) ListDevices pour découvrir id, type et capabilities.commands. 2) InvokeDeviceCommand(device_id, command, params) pour toute commande déclarée. Les tools DisplaySendText/Image/SetColor/Clear restent disponibles pour les écrans led_display. DisplayGetStatus lit le dernier statut connu. Les commandes shutdown et reboot agissent sur le Raspberry Pi d\'un écran : après shutdown, seule une coupure de courant permet de le rallumer ; demander confirmation avant de les envoyer.')]
 class LedDisplayServer extends Server
 {
     /**

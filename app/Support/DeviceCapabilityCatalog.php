@@ -88,6 +88,16 @@ final class DeviceCapabilityCatalog
                         'priority' => 'normal',
                     ],
                 ],
+                'reboot' => [
+                    'description' => 'Redémarrer le Raspberry Pi de l\'écran',
+                    'params' => [],
+                    'payload' => ['type' => 'reboot'],
+                ],
+                'shutdown' => [
+                    'description' => 'Éteindre le Raspberry Pi (à rallumer en coupant puis remettant son courant)',
+                    'params' => [],
+                    'payload' => ['type' => 'shutdown'],
+                ],
             ],
             'status_items' => [],
         ];

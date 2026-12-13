@@ -45,6 +45,8 @@ Payload JSON **exact** :
 
 `type=text` accepte aussi `font_size` (8 à 128) et `font` (`default`, `sans`, `sans-bold`, `serif`, `serif-bold`, `mono`, `mono-bold`) et `color` (`[r,g,b]`, `#RRGGBB`, `#RGB` ou `r,g,b`). Absents, ou `font` à `default`, l'écran applique les valeurs `text.font_size`, `text.font` et `text.color` de son `config.yaml`.
 
+Les commandes `reboot` et `shutdown` (`{"type":"reboot"}`, `{"type":"shutdown"}`) agissent sur le Raspberry Pi. Le Pi les refuse tant que `allow_remote_power` n'est pas activé dans son `config.yaml`. Elles s'envoient avec `InvokeDeviceCommand` et demandent une permission dédiée.
+
 ## Tools MCP
 
 Endpoint : `POST /mcp/led-display` (middleware `auth:api`)
