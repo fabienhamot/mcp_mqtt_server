@@ -47,6 +47,8 @@ Payload JSON **exact** :
 
 Les commandes `reboot` et `shutdown` (`{"type":"reboot"}`, `{"type":"shutdown"}`) agissent sur le Raspberry Pi. Le Pi les refuse tant que `allow_remote_power` n'est pas activé dans son `config.yaml`. Elles s'envoient avec `InvokeDeviceCommand` et demandent une permission dédiée.
 
+La commande `update` (`{"type":"update"}`) installe sur le Pi la dernière version de `main` du dépôt `led_display_client`. Le Pi la refuse tant que `allow_remote_update` n'est pas activé. Il publie ensuite `version` et `update` (`result`, `message`, `at`) dans son état, visibles avec `DisplayGetStatus`.
+
 ## Tools MCP
 
 Endpoint : `POST /mcp/led-display` (middleware `auth:api`)

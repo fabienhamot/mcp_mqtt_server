@@ -98,6 +98,11 @@ final class DeviceCapabilityCatalog
                     'params' => [],
                     'payload' => ['type' => 'shutdown'],
                 ],
+                'update' => [
+                    'description' => 'Mettre à jour le logiciel de l\'écran',
+                    'params' => [],
+                    'payload' => ['type' => 'update'],
+                ],
             ],
             'status_items' => [],
         ];
