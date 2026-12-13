@@ -2,7 +2,10 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\DisplayFont;
 use App\Enums\DisplayPriority;
+use App\Enums\ImageFit;
+use App\Enums\ImagePosition;
 use App\Filament\Resources\DeviceResource\Pages;
 use App\Filament\Resources\DeviceResource\RelationManagers;
 use App\Models\Device;
@@ -238,12 +241,79 @@ class DeviceResource extends Resource
                                 'high' => 'high',
                             ])
                             ->default('normal'),
+                        Forms\Components\TextInput::make('font_size')
+                            ->integer()
+                            ->minValue(DisplayPayload::MIN_FONT_SIZE)
+                            ->maxValue(DisplayPayload::MAX_FONT_SIZE)
+                            ->label('Taille')
+                            ->placeholder('Par défaut (réglage de l\'écran)'),
+                        Forms\Components\Select::make('font')
+                            ->options(array_combine(
+                                array_column(DisplayFont::cases(), 'value'),
+                                array_column(DisplayFont::cases(), 'value'),
+                            ))
+                            ->label('Police')
+                            ->placeholder('Par défaut (réglage de l\'écran)'),
+                        Forms\Components\ColorPicker::make('color')
+                            ->label('Couleur')
+                            ->placeholder('Par défaut (réglage de l\'écran)'),
                     ])
                     ->action(function (Device $record, array $data): void {
                         self::sendPayload($record, DisplayPayload::text(
                             $data['text'],
                             isset($data['duration']) && $data['duration'] !== '' ? (int) $data['duration'] : null,
                             DisplayPriority::from($data['priority'] ?? 'normal'),
+                            filled($data['font_size'] ?? null) ? (int) $data['font_size'] : null,
+                            DisplayFont::tryFrom((string) ($data['font'] ?? '')),
+                            $data['color'] ?? null,
+                        ));
+                    }),
+                Tables\Actions\Action::make('sendImage')
+                    ->label('Image')
+                    ->icon('heroicon-o-photo')
+                    ->visible(fn (Device $record): bool => in_array('image', $record->commandNames(), true))
+                    ->form([
+                        Forms\Components\TextInput::make('image_url')
+                            ->label('Adresse de l\'image')
+                            ->helperText('PNG, JPEG, GIF (fixe) ou WebP. Écran : 448 × 128 pixels.')
+                            ->required()
+                            ->url()
+                            ->maxLength(2048),
+                        Forms\Components\Select::make('fit')
+                            ->label('Cadrage')
+                            ->options([
+                                ImageFit::Contain->value => 'Image entière',
+                                ImageFit::Cover->value => 'Plein écran, bords coupés',
+                                ImageFit::Stretch->value => 'Plein écran, déformée',
+                                ImageFit::None->value => 'Taille d\'origine',
+                            ])
+                            ->placeholder('Par défaut (réglage de l\'écran)'),
+                        Forms\Components\Select::make('position')
+                            ->label('Position')
+                            ->options([
+                                ImagePosition::Center->value => 'Centre',
+                                ImagePosition::Top->value => 'Haut',
+                                ImagePosition::Bottom->value => 'Bas',
+                                ImagePosition::Left->value => 'Gauche',
+                                ImagePosition::Right->value => 'Droite',
+                            ])
+                            ->placeholder('Par défaut (réglage de l\'écran)'),
+                        Forms\Components\ColorPicker::make('background')
+                            ->label('Fond')
+                            ->placeholder('Par défaut (réglage de l\'écran)'),
+                        Forms\Components\TextInput::make('duration')->numeric()->minValue(0)->label('Durée (s)'),
+                        Forms\Components\Select::make('priority')
+                            ->options(['normal' => 'normal', 'high' => 'high'])
+                            ->default('normal'),
+                    ])
+                    ->action(function (Device $record, array $data): void {
+                        self::sendPayload($record, DisplayPayload::image(
+                            $data['image_url'],
+                            filled($data['duration'] ?? null) ? (int) $data['duration'] : null,
+                            DisplayPriority::from($data['priority'] ?? 'normal'),
+                            ImageFit::tryFrom((string) ($data['fit'] ?? '')),
+                            ImagePosition::tryFrom((string) ($data['position'] ?? '')),
+                            $data['background'] ?? null,
                         ));
                     }),
                 Tables\Actions\Action::make('sendColor')

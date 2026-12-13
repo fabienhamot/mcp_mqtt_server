@@ -2,6 +2,11 @@
 
 namespace App\Support;
 
+use App\Enums\DisplayFont;
+use App\Enums\ImageFit;
+use App\Enums\ImagePosition;
+use App\Services\DisplayPayload;
+
 /**
  * Catalogue de commandes MQTT + éléments d'état (status_items) par device.
  *
@@ -34,12 +39,19 @@ final class DeviceCapabilityCatalog
                         'text' => ['type' => 'string', 'required' => true, 'max' => 2048],
                         'duration' => ['type' => 'integer', 'required' => false, 'min' => 0, 'max' => 86400],
                         'priority' => ['type' => 'string', 'enum' => ['normal', 'high'], 'default' => 'normal'],
+                        'font_size' => ['type' => 'integer', 'required' => false, 'min' => DisplayPayload::MIN_FONT_SIZE, 'max' => DisplayPayload::MAX_FONT_SIZE],
+                        // « default » en tête : l'app mobile présélectionne toujours une valeur d'enum.
+                        'font' => ['type' => 'string', 'required' => false, 'enum' => DisplayFont::choices(), 'default' => DisplayFont::DEFAULT],
+                        'color' => ['type' => 'string', 'required' => false, 'max' => 32, 'format' => 'color'],
                     ],
                     'payload' => [
                         'type' => 'text',
                         'content' => '{{text}}',
                         'priority' => '{{priority}}',
                         'duration' => '{{duration?}}',
+                        'font_size' => '{{font_size?}}',
+                        'font' => '{{font?}}',
+                        'color' => '{{color?}}',
                     ],
                 ],
                 'image' => [
@@ -48,12 +60,18 @@ final class DeviceCapabilityCatalog
                         'image_url' => ['type' => 'string', 'required' => true, 'max' => 2048],
                         'duration' => ['type' => 'integer', 'required' => false, 'min' => 0, 'max' => 86400],
                         'priority' => ['type' => 'string', 'enum' => ['normal', 'high'], 'default' => 'normal'],
+                        'fit' => ['type' => 'string', 'required' => false, 'enum' => ImageFit::choices(), 'default' => ImageFit::DEFAULT],
+                        'position' => ['type' => 'string', 'required' => false, 'enum' => ImagePosition::choices(), 'default' => ImagePosition::DEFAULT],
+                        'background' => ['type' => 'string', 'required' => false, 'max' => 32, 'format' => 'color'],
                     ],
                     'payload' => [
                         'type' => 'image',
                         'content' => '{{image_url}}',
                         'priority' => '{{priority}}',
                         'duration' => '{{duration?}}',
+                        'fit' => '{{fit?}}',
+                        'position' => '{{position?}}',
+                        'background' => '{{background?}}',
                     ],
                 ],
                 'color' => [
@@ -77,6 +95,21 @@ final class DeviceCapabilityCatalog
                         'content' => '',
                         'priority' => 'normal',
                     ],
+                ],
+                'reboot' => [
+                    'description' => 'Redémarrer le Raspberry Pi de l\'écran',
+                    'params' => [],
+                    'payload' => ['type' => 'reboot'],
+                ],
+                'shutdown' => [
+                    'description' => 'Éteindre le Raspberry Pi (à rallumer en coupant puis remettant son courant)',
+                    'params' => [],
+                    'payload' => ['type' => 'shutdown'],
+                ],
+                'update' => [
+                    'description' => 'Mettre à jour le logiciel de l\'écran',
+                    'params' => [],
+                    'payload' => ['type' => 'update'],
                 ],
             ],
             'status_items' => [],
