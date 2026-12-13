@@ -36,6 +36,8 @@ class ImageUploadTest extends TestCase
     /** @var array<string, mixed>|null */
     private ?array $published = null;
 
+    private int $messages = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -48,6 +50,7 @@ class ImageUploadTest extends TestCase
         $this->mock(MqttPublisher::class, function (MockInterface $mock): void {
             $mock->shouldReceive('publish')->andReturnUsing(function (string $topic, DisplayPayload $payload): void {
                 $this->published = $payload->toArray();
+                $this->messages++;
             });
         });
     }
@@ -115,6 +118,87 @@ class ImageUploadTest extends TestCase
             ->callTableAction('sendImage', $this->device, ['fit' => 'cover'])
             ->assertHasTableActionErrors(['image_url']);
         $this->assertNull($this->published);
+    }
+
+    public function test_several_images_are_sent_as_one_loop_in_order(): void
+    {
+        $this->uploadSeveral([10, 20, 30], ['fit' => 'cover', 'duration' => 5, 'priority' => 'high'])
+            ->assertHasNoTableActionErrors();
+
+        $this->assertSame(1, $this->messages);
+        $widths = array_map(
+            fn (string $url): int => getimagesizefromstring($this->get($url)->getContent())[0],
+            $this->published['images'],
+        );
+        $this->assertSame([10, 20, 30], $widths);
+        $this->assertSame($this->published['images'][0], $this->published['content']);
+        $this->assertSame([5, 'cover', 'high'], [$this->published['duration'], $this->published['fit'], $this->published['priority']]);
+    }
+
+    public function test_loop_gets_a_default_duration_but_not_a_single_image(): void
+    {
+        $this->uploadSeveral([10, 20], ['duration' => 0]);
+        $this->assertSame(10, $this->published['duration']);
+
+        $this->upload($this->image(10, 10), 'a.png');
+        $this->assertArrayNotHasKey('duration', $this->published);
+        $this->assertArrayNotHasKey('images', $this->published);
+    }
+
+    public function test_loop_with_a_refused_file_sends_nothing(): void
+    {
+        $this->upload('', '', [
+            'files' => [
+                UploadedFile::fake()->createWithContent('a.png', $this->image(10, 10)),
+                UploadedFile::fake()->createWithContent('b.png', 'pas une image'),
+            ],
+        ])->assertNotified('Image refusée');
+
+        $this->assertSame(0, $this->messages);
+    }
+
+    public function test_form_limits(): void
+    {
+        $this->uploadSeveral([10], ['duration' => 3601])->assertHasTableActionErrors(['duration']);
+        $this->uploadSeveral(array_fill(0, 21, 10))->assertHasTableActionErrors(['files']);
+        $this->assertSame(0, $this->messages);
+    }
+
+    public function test_mcp_sends_a_loop(): void
+    {
+        $urls = ['https://example.com/1.png', 'https://example.com/2.gif'];
+        $this->sendImage(['image_urls' => $urls, 'fit' => 'cover'])->assertOk();
+
+        $this->assertSame(
+            ['type' => 'image', 'content' => $urls[0], 'priority' => 'normal', 'duration' => 10, 'fit' => 'cover', 'images' => $urls],
+            $this->published,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     */
+    #[DataProvider('invalidLoops')]
+    public function test_mcp_refuses_invalid_loops(array $params): void
+    {
+        $this->sendImage($params)->assertHasErrors();
+        $this->assertSame(0, $this->messages);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function invalidLoops(): array
+    {
+        $url = 'https://example.com/1.png';
+
+        return [
+            'une seule' => [['image_urls' => [$url]]],
+            'trop' => [['image_urls' => array_fill(0, 21, $url)]],
+            'autre protocole' => [['image_urls' => [$url, 'ftp://example.com/2.png']]],
+            'avec image_url' => [['image_urls' => [$url, $url], 'image_url' => $url]],
+            'avec svg' => [['image_urls' => [$url, $url], 'svg' => self::SVG]],
+        ];
     }
 
     public function test_image_expires_then_is_deleted_by_the_next_upload(): void
@@ -339,7 +423,22 @@ class ImageUploadTest extends TestCase
         $this->actingAs($this->user);
 
         return Livewire::test(ListDevices::class)->callTableAction('sendImage', $this->device, [
-            'file' => [UploadedFile::fake()->createWithContent($name, $bytes)],
+            'files' => [UploadedFile::fake()->createWithContent($name, $bytes)],
+            ...$data,
+        ]);
+    }
+
+    /**
+     * @param  list<int>  $widths
+     * @param  array<string, mixed>  $data
+     */
+    private function uploadSeveral(array $widths, array $data = []): mixed
+    {
+        return $this->upload('', '', [
+            'files' => array_map(
+                fn (int $width): UploadedFile => UploadedFile::fake()->createWithContent("{$width}.png", $this->image($width, 10)),
+                $widths,
+            ),
             ...$data,
         ]);
     }

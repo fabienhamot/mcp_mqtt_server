@@ -13,13 +13,16 @@ use InvalidArgumentException;
  * Payload MQTT strictement conforme au contrat Raspberry Pi :
  * {"type":"text"|"image"|"color"|"clear","content":"...","duration"?:int,"priority":"normal"|"high"}
  * type=text accepte aussi "font_size"?:int, "font"?:string et "color"?:[r,g,b] ; type=image accepte
- * "fit"?:string, "position"?:string et "background"?:[r,g,b]. Absents, le Pi applique son config.yaml.
+ * "fit"?:string, "position"?:string, "background"?:[r,g,b] et "images"?:[url, …] (en boucle, duration secondes chacune). Absents, le Pi applique son config.yaml.
  */
 final class DisplayPayload
 {
     public const MIN_FONT_SIZE = 8;
 
     public const MAX_FONT_SIZE = 128;
+
+    /** Limite du Pi pour une suite d'images. */
+    public const MAX_IMAGES = 20;
 
     private function __construct(
         public readonly DisplayAction $type,
@@ -34,6 +37,8 @@ final class DisplayPayload
         public readonly ?ImagePosition $position = null,
         /** @var array{int, int, int}|null */
         public readonly ?array $background = null,
+        /** @var list<string> adresses d'une suite en boucle, vide pour une seule image */
+        public readonly array $images = [],
     ) {
         if (! in_array($type, [DisplayAction::Text, DisplayAction::Image, DisplayAction::Color, DisplayAction::Clear], true)) {
             throw new InvalidArgumentException("Type MQTT non supporté : {$type->value}");
@@ -87,6 +92,42 @@ final class DisplayPayload
             fit: $fit,
             position: $position,
             background: self::parseColor($background),
+        );
+    }
+
+    /**
+     * Images affichées en boucle jusqu'au prochain message, $duration secondes chacune.
+     *
+     * @param  list<string>  $imageUrls
+     */
+    public static function slideshow(
+        array $imageUrls,
+        int $duration,
+        DisplayPriority $priority = DisplayPriority::Normal,
+        ?ImageFit $fit = null,
+        ?ImagePosition $position = null,
+        ?string $background = null,
+    ): self {
+        if (count($imageUrls) < 2 || count($imageUrls) > self::MAX_IMAGES) {
+            throw new InvalidArgumentException('Une suite contient de 2 à '.self::MAX_IMAGES.' images.');
+        }
+
+        foreach ($imageUrls as $imageUrl) {
+            if (! preg_match('#^https?://#i', $imageUrl)) {
+                throw new InvalidArgumentException('image_urls doit contenir des URL http(s).');
+            }
+        }
+
+        return new self(
+            DisplayAction::Image,
+            // Un Pi pas encore mis à jour ignore « images » et affiche celle-ci
+            $imageUrls[0],
+            $duration,
+            $priority,
+            fit: $fit,
+            position: $position,
+            background: self::parseColor($background),
+            images: $imageUrls,
         );
     }
 
@@ -151,7 +192,7 @@ final class DisplayPayload
     }
 
     /**
-     * @return array{type: string, content: string, priority: string, duration?: int, font_size?: int, font?: string, color?: array{int, int, int}, fit?: string, position?: string, background?: array{int, int, int}}
+     * @return array{type: string, content: string, priority: string, duration?: int, font_size?: int, font?: string, color?: array{int, int, int}, fit?: string, position?: string, background?: array{int, int, int}, images?: list<string>}
      */
     public function toArray(): array
     {
@@ -187,6 +228,10 @@ final class DisplayPayload
 
         if ($this->background !== null) {
             $payload['background'] = $this->background;
+        }
+
+        if ($this->images !== []) {
+            $payload['images'] = $this->images;
         }
 
         return $payload;

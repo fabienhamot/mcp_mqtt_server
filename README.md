@@ -49,6 +49,8 @@ Payload JSON **exact** :
 
 Le serveur peut aussi héberger l'image : fichier choisi dans l'administration (PNG, JPEG, GIF, WebP ou SVG, 12 Mo maximum) ou source SVG passée à `DisplaySendImage` (`svg`). Il la convertit en PNG de 1024 pixels au plus, sans métadonnées, et envoie son adresse au Pi. Les GIF et WebP animés sont transmis tels quels (5 Mo et 4 millions de pixels par image maximum). Cette adresse est publique mais impossible à deviner ; elle expire après 24 heures et le fichier est effacé à l'envoi suivant. Les adresses de fichiers SVG distants ne sont pas acceptées.
 
+Dans l'administration, le bouton **Image** accepte jusqu'à 20 fichiers : l'écran les affiche en boucle, dans l'ordre choisi, pendant la durée indiquée (10 secondes chacun par défaut), jusqu'au prochain message. Le message contient alors `images`, la liste des adresses. `DisplaySendImage` fait de même avec `image_urls`. Un Pi pas encore à jour affiche seulement la première image.
+
 Les commandes `reboot` et `shutdown` (`{"type":"reboot"}`, `{"type":"shutdown"}`) agissent sur le Raspberry Pi. Le Pi les refuse tant que `allow_remote_power` n'est pas activé dans son `config.yaml`. Elles s'envoient avec `InvokeDeviceCommand` et demandent une permission dédiée.
 
 La commande `update` (`{"type":"update"}`) installe sur le Pi la dernière version de `main` du dépôt `led_display_client`. Le Pi la refuse tant que `allow_remote_update` n'est pas activé. Il publie ensuite `version` et `update` (`result`, `message`, `at`) dans son état, visibles avec `DisplayGetStatus`.
