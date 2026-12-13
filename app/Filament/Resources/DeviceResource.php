@@ -28,6 +28,9 @@ use Throwable;
 
 class DeviceResource extends Resource
 {
+    /** Durée de chaque image d'une suite, si aucune n'est indiquée. */
+    private const SLIDESHOW_SECONDS = 10;
+
     protected static ?string $model = Device::class;
 
     protected static ?string $navigationIcon = 'heroicon-o-cpu-chip';
@@ -277,16 +280,20 @@ class DeviceResource extends Resource
                     ->icon('heroicon-o-photo')
                     ->visible(fn (Device $record): bool => in_array('image', $record->commandNames(), true))
                     ->form([
-                        Forms\Components\FileUpload::make('file')
-                            ->label('Fichier')
-                            ->helperText('PNG, JPEG, GIF, WebP ou SVG, 12 Mo maximum (5 Mo pour une animation). Écran : 448 × 128 pixels.')
+                        Forms\Components\FileUpload::make('files')
+                            ->label('Fichiers')
+                            ->helperText('PNG, JPEG, GIF, WebP ou SVG, 12 Mo maximum (5 Mo pour une animation). Écran : 448 × 128 pixels. Plusieurs images tournent en boucle jusqu\'au prochain message, dans cet ordre : faites-les glisser pour le changer.')
+                            ->multiple()
+                            ->reorderable()
+                            ->appendFiles()
+                            ->maxFiles(DisplayPayload::MAX_IMAGES)
                             ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'])
                             ->maxSize(DisplayImageConverter::MAX_BYTES / 1024)
                             ->storeFiles(false),
                         Forms\Components\TextInput::make('image_url')
                             ->label('Adresse de l\'image')
                             ->helperText('PNG, JPEG, GIF ou WebP. Inutile si vous choisissez un fichier.')
-                            ->requiredWithout('file')
+                            ->requiredWithout('files')
                             ->url()
                             ->maxLength(2048),
                         Forms\Components\Select::make('fit')
@@ -311,22 +318,35 @@ class DeviceResource extends Resource
                         Forms\Components\ColorPicker::make('background')
                             ->label('Fond')
                             ->placeholder('Par défaut (réglage de l\'écran)'),
-                        Forms\Components\TextInput::make('duration')->numeric()->minValue(0)->label('Durée (s)'),
+                        Forms\Components\TextInput::make('duration')
+                            ->label('Durée par image (s)')
+                            ->helperText('Plusieurs images sans durée : '.self::SLIDESHOW_SECONDS.' secondes chacune.')
+                            ->integer()
+                            ->minValue(0)
+                            // Limite du Pi, qui ignore le message au-delà
+                            ->maxValue(3600),
                         Forms\Components\Select::make('priority')
                             ->options(['normal' => 'normal', 'high' => 'high'])
                             ->default('normal'),
                     ])
                     ->action(function (Device $record, array $data, Tables\Actions\Action $action): void {
                         $fit = ImageFit::tryFrom((string) ($data['fit'] ?? ''));
+                        $files = array_values($data['files'] ?? []);
+                        $urls = $files === []
+                            ? [$data['image_url']]
+                            : array_map(fn (TemporaryUploadedFile $file): string => self::hostUploadedImage($file, $fit, $action), $files);
+                        $duration = filled($data['duration'] ?? null) ? (int) $data['duration'] : null;
 
-                        self::sendPayload($record, DisplayPayload::image(
-                            self::hostUploadedImage($data['file'] ?? null, $fit, $action) ?? $data['image_url'],
-                            filled($data['duration'] ?? null) ? (int) $data['duration'] : null,
+                        $options = [
                             DisplayPriority::from($data['priority'] ?? 'normal'),
                             $fit,
                             ImagePosition::tryFrom((string) ($data['position'] ?? '')),
                             $data['background'] ?? null,
-                        ));
+                        ];
+
+                        self::sendPayload($record, count($urls) > 1
+                            ? DisplayPayload::slideshow($urls, $duration ?: self::SLIDESHOW_SECONDS, ...$options)
+                            : DisplayPayload::image($urls[0], $duration, ...$options));
                     }),
                 Tables\Actions\Action::make('sendColor')
                     ->label('Couleur')
@@ -380,18 +400,18 @@ class DeviceResource extends Resource
      * Convertit et héberge le fichier choisi ; s'il est refusé, garde le formulaire ouvert.
      */
     private static function hostUploadedImage(
-        ?TemporaryUploadedFile $file,
+        TemporaryUploadedFile $file,
         ?ImageFit $fit,
         Tables\Actions\Action $action,
-    ): ?string {
-        if ($file === null) {
-            return null;
-        }
-
+    ): string {
         try {
             return app(DisplayImageStore::class)->store((string) $file->get(), $fit);
         } catch (RuntimeException $e) {
-            Notification::make()->title('Image refusée')->body($e->getMessage())->danger()->send();
+            Notification::make()
+                ->title('Image refusée')
+                ->body(e($file->getClientOriginalName().' : '.$e->getMessage()))
+                ->danger()
+                ->send();
             $action->halt();
         }
     }
