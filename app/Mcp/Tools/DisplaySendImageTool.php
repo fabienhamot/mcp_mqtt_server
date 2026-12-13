@@ -3,10 +3,14 @@
 namespace App\Mcp\Tools;
 
 use App\Mcp\Concerns\RespondsWithJson;
+use App\Enums\DisplayAction;
 use App\Enums\DisplayPriority;
 use App\Enums\ImageFit;
 use App\Enums\ImagePosition;
+use App\Services\DevicePermissionService;
 use App\Services\DisplayCommandService;
+use App\Services\DisplayImageConverter;
+use App\Services\DisplayImageStore;
 use App\Services\DisplayPayload;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\Rule;
@@ -19,13 +23,15 @@ use RuntimeException;
 use Throwable;
 
 #[Name('DisplaySendImage')]
-#[Description('Affiche une image sur un écran LED via une URL http(s). Publie {type:image, content:url, duration?, priority, fit?, position?, background?}. L\'écran fait 448x128 px (très large). PNG, JPEG, GIF (fixe) ou WebP. Sans fit, position ni background, l\'écran applique ses valeurs par défaut.')]
+#[Description('Affiche une image sur un écran LED via une URL http(s), ou un SVG fourni en texte (svg) que le serveur convertit. Publie {type:image, content:url, duration?, priority, fit?, position?, background?}. L\'écran fait 448x128 px (très large). PNG, JPEG, GIF ou WebP ; les GIF et WebP animés jouent en boucle jusqu\'à la fin de duration ou au message suivant. Sans fit, position ni background, l\'écran applique ses valeurs par défaut.')]
 class DisplaySendImageTool extends Tool
 {
     use RespondsWithJson;
 
     public function __construct(
         private readonly DisplayCommandService $commands,
+        private readonly DevicePermissionService $permissions,
+        private readonly DisplayImageStore $images,
     ) {}
 
     public function handle(Request $request): Response
@@ -38,7 +44,8 @@ class DisplaySendImageTool extends Tool
 
         $validated = $request->validate([
             'device_id' => ['required', 'integer', 'min:1'],
-            'image_url' => ['required', 'url', 'regex:/^https?:\/\//i', 'max:2048'],
+            'image_url' => ['required_without:svg', 'prohibits:svg', 'nullable', 'url', 'regex:/^https?:\/\//i', 'max:2048'],
+            'svg' => ['nullable', 'string', 'max:'.DisplayImageConverter::MAX_SVG_BYTES],
             'duration' => ['nullable', 'integer', 'min:0', 'max:86400'],
             'priority' => ['nullable', 'string', 'in:normal,high'],
             'fit' => ['nullable', 'string', Rule::in(ImageFit::choices())],
@@ -46,17 +53,28 @@ class DisplaySendImageTool extends Tool
             'background' => ['nullable', 'string', 'max:32'],
         ], [
             'image_url.regex' => 'image_url doit être une URL http(s), jamais de binaire.',
+            'image_url.required_without' => 'Indiquez image_url ou svg.',
+            'image_url.prohibits' => 'Indiquez image_url ou svg, pas les deux.',
             'fit.in' => 'fit doit être : '.implode(', ', ImageFit::choices()).'.',
             'position.in' => 'position doit être : '.implode(', ', ImagePosition::choices()).'.',
         ]);
 
         try {
             $priority = DisplayPriority::from($validated['priority'] ?? DisplayPriority::Normal->value);
+            $fit = ImageFit::tryFrom($validated['fit'] ?? ImageFit::DEFAULT);
+            $imageUrl = $validated['image_url'] ?? null;
+
+            if ($imageUrl === null) {
+                // Vérifié avant la conversion, pour ne rien héberger sans permission
+                $this->permissions->authorizeDevice($user, (int) $validated['device_id'], DisplayAction::Image);
+                $imageUrl = $this->images->store($validated['svg'], $fit);
+            }
+
             $payload = DisplayPayload::image(
-                $validated['image_url'],
+                $imageUrl,
                 $validated['duration'] ?? null,
                 $priority,
-                ImageFit::tryFrom($validated['fit'] ?? ImageFit::DEFAULT),
+                $fit,
                 ImagePosition::tryFrom($validated['position'] ?? ImagePosition::DEFAULT),
                 $validated['background'] ?? null,
             );
@@ -88,8 +106,9 @@ class DisplaySendImageTool extends Tool
                 ->description('Identifiant du device LED.')
                 ->required(),
             'image_url' => $schema->string()
-                ->description('URL http(s) de l\'image (jamais de binaire).')
-                ->required(),
+                ->description('URL http(s) de l\'image (PNG, JPEG, GIF ou WebP, jamais de binaire). Requis sans svg.'),
+            'svg' => $schema->string()
+                ->description('Source SVG complète (<svg …>…</svg>), à la place de image_url. Idéal : viewBox="0 0 448 128". Sans image ni police externe ; fond transparent remplacé par background. Polices : DejaVu Sans, Serif et Sans Mono.'),
             'duration' => $schema->integer()
                 ->description('Durée d\'affichage en secondes (optionnel).'),
             'fit' => $schema->string()
