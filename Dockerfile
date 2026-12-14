@@ -4,7 +4,8 @@ FROM php:8.3.37-fpm-bookworm AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git unzip curl libpq-dev libzip-dev libpng-dev libjpeg62-turbo-dev libwebp-dev libonig-dev libicu-dev \
-        librsvg2-bin fonts-dejavu-core \
+        librsvg2-bin fonts-dejavu-core fonts-noto-color-emoji \
+        python3-venv libpangoft2-1.0-0 libharfbuzz-subset0 poppler-utils \
         $PHPIZE_DEPS \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
     && docker-php-ext-install -j$(nproc) pdo_pgsql pgsql mbstring zip bcmath pcntl intl gd exif \
@@ -12,6 +13,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && docker-php-ext-enable redis \
     && apt-get purge -y --auto-remove $PHPIZE_DEPS \
     && rm -rf /var/lib/apt/lists/*
+
+# Conversion du HTML en images (le paquet Debian ajoute 650 Mo, celui-ci 160)
+COPY docker/html/requirements.txt /opt/weasyprint/requirements.txt
+RUN python3 -m venv /opt/weasyprint \
+    && /opt/weasyprint/bin/pip install --no-cache-dir --no-deps --only-binary=:all: -r /opt/weasyprint/requirements.txt
+COPY docker/html/render.py /opt/weasyprint/render.py
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 

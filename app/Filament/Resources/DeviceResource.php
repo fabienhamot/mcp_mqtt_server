@@ -12,6 +12,7 @@ use App\Models\Device;
 use App\Models\User;
 use App\Services\DeviceCommandService;
 use App\Services\DisplayCommandService;
+use App\Services\DisplayHtmlRenderer;
 use App\Services\DisplayImageConverter;
 use App\Services\DisplayImageStore;
 use App\Services\DisplayPayload;
@@ -22,6 +23,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Support\HtmlString;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use RuntimeException;
 use Throwable;
@@ -348,6 +350,55 @@ class DeviceResource extends Resource
                             ? DisplayPayload::slideshow($urls, $duration ?: self::SLIDESHOW_SECONDS, ...$options)
                             : DisplayPayload::image($urls[0], $duration, ...$options));
                     }),
+                Tables\Actions\Action::make('sendHtml')
+                    ->label('HTML')
+                    ->icon('heroicon-o-code-bracket')
+                    ->visible(fn (Device $record): bool => in_array('image', $record->commandNames(), true))
+                    ->form([
+                        Forms\Components\Textarea::make('html')
+                            ->label('HTML')
+                            ->helperText('Écran : 448 × 128 pixels. Un contenu trop long est découpé en pages, '.DisplayPayload::MAX_IMAGES.' au maximum. Sans JavaScript ; images en « data: » seulement.')
+                            ->placeholder('<div style="text-align:center"><b style="color:#fc0; font-size:40px">Bienvenue</b><br>Réunion à 14 h</div>')
+                            ->required()
+                            ->rows(8)
+                            // Un aperçu qui ne correspond plus au texte serait trompeur
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(fn (Forms\Set $set) => $set('preview', null))
+                            ->extraInputAttributes(['style' => 'font-family: monospace', 'spellcheck' => 'false'])
+                            ->hintAction(
+                                Forms\Components\Actions\Action::make('preview')
+                                    ->label('Aperçu')
+                                    ->icon('heroicon-o-eye')
+                                    ->action(function (Forms\Get $get, Forms\Set $set, Forms\Components\Actions\Action $action): void {
+                                        $set('preview', null);
+                                        $set('preview', array_map(base64_encode(...), self::renderHtml((string) $get('html'), $action)));
+                                    }),
+                            ),
+                        Forms\Components\Placeholder::make('preview')
+                            ->label('Aperçu')
+                            ->visible(fn (Forms\Get $get): bool => filled($get('preview')))
+                            ->content(fn (Forms\Get $get): HtmlString => self::previewPages((array) $get('preview'))),
+                        Forms\Components\TextInput::make('duration')
+                            ->label('Durée par page (s)')
+                            ->helperText('Plusieurs pages sans durée : '.self::SLIDESHOW_SECONDS.' secondes chacune.')
+                            ->integer()
+                            ->minValue(0)
+                            // Limite du Pi, qui ignore le message au-delà
+                            ->maxValue(3600),
+                        Forms\Components\Select::make('priority')
+                            ->options(['normal' => 'normal', 'high' => 'high'])
+                            ->default('normal'),
+                    ])
+                    ->action(function (Device $record, array $data, Tables\Actions\Action $action): void {
+                        $store = app(DisplayImageStore::class);
+                        $urls = array_map(fn (string $png): string => $store->store($png), self::renderHtml($data['html'], $action));
+                        $duration = filled($data['duration'] ?? null) ? (int) $data['duration'] : null;
+                        $priority = DisplayPriority::from($data['priority'] ?? 'normal');
+
+                        self::sendPayload($record, count($urls) > 1
+                            ? DisplayPayload::slideshow($urls, $duration ?: self::SLIDESHOW_SECONDS, $priority)
+                            : DisplayPayload::image($urls[0], $duration, $priority));
+                    }),
                 Tables\Actions\Action::make('sendColor')
                     ->label('Couleur')
                     ->icon('heroicon-o-swatch')
@@ -414,6 +465,36 @@ class DeviceResource extends Resource
                 ->send();
             $action->halt();
         }
+    }
+
+    /**
+     * Convertit le HTML en pages PNG ; s'il est refusé, garde le formulaire ouvert.
+     *
+     * @return non-empty-list<string>
+     */
+    private static function renderHtml(string $html, Tables\Actions\Action|Forms\Components\Actions\Action $action): array
+    {
+        try {
+            return app(DisplayHtmlRenderer::class)->render($html);
+        } catch (RuntimeException $e) {
+            Notification::make()->title('HTML refusé')->body(e($e->getMessage()))->danger()->send();
+            $action->halt();
+        }
+    }
+
+    /**
+     * @param  array<mixed>  $pages  PNG en base64
+     */
+    private static function previewPages(array $pages): HtmlString
+    {
+        $images = '';
+
+        foreach (array_values($pages) as $index => $page) {
+            $images .= '<img src="data:image/png;base64,'.e((string) $page).'" alt="Page '.($index + 1)
+                .'" style="display:block; width:100%; max-width:448px; margin-bottom:8px; border:1px solid #71717a">';
+        }
+
+        return new HtmlString($images);
     }
 
     private static function sendPayload(Device $device, DisplayPayload $payload): void
