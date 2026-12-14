@@ -51,6 +51,8 @@ Le serveur peut aussi héberger l'image : fichier choisi dans l'administration (
 
 Dans l'administration, le bouton **Image** accepte jusqu'à 20 fichiers : l'écran les affiche en boucle, dans l'ordre choisi, pendant la durée indiquée (10 secondes chacun par défaut), jusqu'au prochain message. Le message contient alors `images`, la liste des adresses. `DisplaySendImage` fait de même avec `image_urls`. Un Pi pas encore à jour affiche seulement la première image.
 
+Le bouton **HTML** convertit du HTML en images de 448 × 128 pixels, avec un aperçu avant l'envoi. Un contenu trop long est découpé en pages (20 au maximum), qui tournent en boucle pendant la durée indiquée ; `break-after: page` force un changement de page. La conversion (`docker/html/render.py`, WeasyPrint) ignore le JavaScript et ne charge ni fichier ni adresse : seules les images « data: » sont acceptées. Elle est installée dans l'image Docker seulement. Le Pi reçoit des images ordinaires, sans mise à jour.
+
 Les commandes `reboot` et `shutdown` (`{"type":"reboot"}`, `{"type":"shutdown"}`) agissent sur le Raspberry Pi. Le Pi les refuse tant que `allow_remote_power` n'est pas activé dans son `config.yaml`. Elles s'envoient avec `InvokeDeviceCommand` et demandent une permission dédiée.
 
 La commande `update` (`{"type":"update"}`) installe sur le Pi la dernière version de `main` du dépôt `led_display_client`. Le Pi la refuse tant que `allow_remote_update` n'est pas activé. Il publie ensuite `version` et `update` (`result`, `message`, `at`) dans son état, visibles avec `DisplayGetStatus`.
