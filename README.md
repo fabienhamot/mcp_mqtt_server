@@ -68,11 +68,15 @@ Endpoint : `POST /mcp/led-display` (middleware `auth:api`)
 | Tool | Rôle |
 |------|------|
 | `ListDevices` | devices accessibles à l'utilisateur |
-| `DisplaySendText` | publie `type=text` (`font_size`, `font` et `color` optionnels) |
+| `DisplaySendText` | publie `type=text` (`font_size`, `font` et `color` optionnels ; `font` accepte aussi une police de la bibliothèque) |
 | `DisplaySendImage` | publie `type=image` depuis une adresse (`image_url`) ou un SVG (`svg`) ; `fit`, `position` et `background` optionnels |
+| `DisplaySendHtml` | convertit du HTML comme le bouton HTML (pages, macros mises à jour par l'écran, polices de la bibliothèque) et publie l'image ou la suite d'images ; `preview_only` renvoie l'aperçu sans rien envoyer. La réponse joint les images d'aperçu (4 au plus ; `preview: false` pour les omettre) |
+| `ListFonts` | polices de l'écran et de la bibliothèque, à utiliser dans `font` ou `font-family` (l'ajout et la suppression restent dans l'administration) |
 | `DisplaySetColor` | publie `type=color` |
 | `DisplayClear` | publie `type=clear` |
 | `DisplayGetStatus` | dernier `status` / `last_seen_at` connus |
+
+La commande générique `text` (`InvokeDeviceCommand`) accepte aussi le nom d'une police de la bibliothèque dans `font`, même si les capabilities enregistrées sur l'écran n'en listent pas : le message reçoit alors `font_url`.
 
 Chaque tool vérifie les permissions (`device_user_permissions.allowed_actions`), récupère `mqtt_topic`, publie, écrit un `display_logs`.
 
