@@ -126,7 +126,7 @@ class HtmlMessageTest extends TestCase
         $this->needsWeasyPrint();
         $renderer = app(DisplayHtmlRenderer::class);
 
-        $pages = $renderer->render('<style>body{background:#ff0000}</style>');
+        $pages = $renderer->render('<style>body{background:#ff0000}</style>')->pages;
         $this->assertCount(1, $pages);
         $this->assertSame([448, 128], array_slice(getimagesizefromstring($pages[0]), 0, 2));
         foreach ([[0, 0], [447, 127]] as [$x, $y]) {
@@ -134,11 +134,63 @@ class HtmlMessageTest extends TestCase
         }
 
         // Centré en hauteur : le bloc de 28 pixels occupe les lignes 50 à 77
-        $image = imagecreatefromstring($renderer->render('<div style="background:#00ff00;height:28px"></div>')[0]);
+        $image = imagecreatefromstring($renderer->render('<div style="background:#00ff00;height:28px"></div>')->pages[0]);
         $green = array_filter(range(0, 127), fn (int $y): bool => imagecolorat($image, 200, $y) === 0x00FF00);
         $this->assertSame(range(50, 77), array_values($green));
 
-        $this->assertCount(3, $renderer->render(str_repeat('<p style="break-after:page">a</p>', 2).'<p>b</p>'));
+        $this->assertCount(3, $renderer->render(str_repeat('<p style="break-after:page">a</p>', 2).'<p>b</p>')->pages);
+    }
+
+    public function test_real_macros_become_zones(): void
+    {
+        $this->needsWeasyPrint();
+        $rendering = app(DisplayHtmlRenderer::class)->render(
+            '<p style="break-after:page">Rien</p><div style="text-align:center; color:#ff0000; font: 40px monospace">{time:%H:%M}</div>'
+            .'<p>{{time}} <span title="{date}">{inconnue}</span></p>'
+        );
+
+        $this->assertCount(2, $rendering->pages);
+        $this->assertCount(2, $rendering->previews);
+        $this->assertSame([[
+            'text' => '{time:%H:%M}', 'size' => 40, 'color' => [255, 0, 0], 'font' => 'mono', 'align' => 'center', 'page' => 1,
+        ]], array_map(fn (array $zone): array => array_diff_key($zone, array_flip(['x', 'baseline', 'width'])), $rendering->zones));
+        ['x' => $x, 'baseline' => $baseline, 'width' => $width] = $rendering->zones[0];
+        $this->assertEqualsWithDelta(224, $x + $width / 2, 2);
+
+        // L'heure est dans l'aperçu, pas dans l'image envoyée
+        $red = fn (string $png): int => count(array_filter(
+            range(0, 447),
+            fn (int $px): bool => imagecolorat(imagecreatefromstring($png), $px, $baseline - 10) === 0xFF0000,
+        ));
+        $this->assertGreaterThan(10, $red($rendering->previews[1]));
+        $this->assertSame(0, $red($rendering->pages[1]));
+    }
+
+    public function test_zones_are_sent_with_their_pages(): void
+    {
+        $zone = ['text' => '{time}', 'x' => 10, 'baseline' => 60, 'width' => 80, 'size' => 24, 'color' => [255, 255, 255], 'font' => 'sans-bold', 'align' => 'left', 'page' => 1];
+        $this->fakePages([10, 120], ['zones' => [[...$zone, 'extra' => 'ignorée']], 'previews' => [$this->png(1), $this->png(2)]]);
+
+        $this->send('<p>{time}</p>');
+        $this->assertSame([$zone], $this->published['zones']);
+        $this->assertCount(2, $this->published['images']);
+
+        $this->fakePages([10]);
+        $this->send('<p>Sans macro</p>');
+        $this->assertArrayNotHasKey('zones', $this->published);
+    }
+
+    public function test_preview_with_macros_shows_example_pages(): void
+    {
+        $this->fakePages([10], ['zones' => [['text' => '{time}']], 'previews' => [$this->png(200)]]);
+
+        Livewire::test(ListDevices::class)
+            ->mountTableAction('sendHtml', $this->device)
+            ->setTableActionData(['html' => '<p>{time}</p>'])
+            ->callFormComponentAction('html', 'preview', formName: 'mountedTableActionForm')
+            ->assertSee('Heure d\'exemple', false)
+            ->assertSee($this->png(200), false)
+            ->assertDontSee($this->png(10), false);
     }
 
     public function test_html_cannot_load_files_or_addresses(): void
@@ -152,7 +204,7 @@ class HtmlMessageTest extends TestCase
 
         try {
             $seen = fn (string $html): bool => imagecolorat(
-                imagecreatefromstring(app(DisplayHtmlRenderer::class)->render($html)[0]), 200, 64,
+                imagecreatefromstring(app(DisplayHtmlRenderer::class)->render($html)->pages[0]), 200, 64,
             ) === 0xFF0000;
 
             $this->assertTrue($seen($image('data:image/png;base64,'.base64_encode(file_get_contents($path)))));
@@ -166,19 +218,26 @@ class HtmlMessageTest extends TestCase
 
     /**
      * @param  list<int>  $reds  quantité de rouge de chaque page
+     * @param  array<string, mixed>  $extra  autres clés de la réponse (zones, previews)
      */
-    private function fakePages(array $reds): void
+    private function fakePages(array $reds, array $extra = []): void
     {
-        $pages = array_map(function (int $red): string {
-            $image = imagecreatetruecolor(448, 128);
-            imagefill($image, 0, 0, $red << 16);
-            ob_start();
-            imagepng($image);
+        $pages = array_map($this->png(...), $reds);
 
-            return base64_encode((string) ob_get_clean());
-        }, $reds);
+        Process::fake(['*' => Process::result(json_encode(['pages' => $pages, ...$extra]))]);
+    }
 
-        Process::fake(['*' => Process::result(json_encode(['pages' => $pages]))]);
+    /**
+     * Page unie, en base64 comme dans la réponse du convertisseur
+     */
+    private function png(int $red): string
+    {
+        $image = imagecreatetruecolor(448, 128);
+        imagefill($image, 0, 0, $red << 16);
+        ob_start();
+        imagepng($image);
+
+        return base64_encode((string) ob_get_clean());
     }
 
     private function redOf(string $url): int
