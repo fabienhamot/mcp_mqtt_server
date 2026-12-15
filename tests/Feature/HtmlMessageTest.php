@@ -154,15 +154,22 @@ class HtmlMessageTest extends TestCase
         $this->assertSame([[
             'text' => '{time:%H:%M}', 'size' => 40, 'color' => [255, 0, 0], 'font' => 'mono', 'align' => 'center', 'page' => 1,
         ]], array_map(fn (array $zone): array => array_diff_key($zone, array_flip(['x', 'baseline', 'width'])), $rendering->zones));
-        ['x' => $x, 'baseline' => $baseline, 'width' => $width] = $rendering->zones[0];
+        ['x' => $x, 'width' => $width] = $rendering->zones[0];
         $this->assertEqualsWithDelta(224, $x + $width / 2, 2);
 
         // L'heure est dans l'aperçu, pas dans l'image envoyée
-        $red = fn (string $png): int => count(array_filter(
-            range(0, 447),
-            fn (int $px): bool => imagecolorat(imagecreatefromstring($png), $px, $baseline - 10) === 0xFF0000,
-        ));
-        $this->assertGreaterThan(10, $red($rendering->previews[1]));
+        $red = function (string $png): int {
+            $image = imagecreatefromstring($png);
+            $count = 0;
+            foreach (range(0, 447) as $x) {
+                foreach (range(0, 127) as $y) {
+                    $count += imagecolorat($image, $x, $y) === 0xFF0000 ? 1 : 0;
+                }
+            }
+
+            return $count;
+        };
+        $this->assertGreaterThan(200, $red($rendering->previews[1]));
         $this->assertSame(0, $red($rendering->pages[1]));
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\LibraryFont;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 use Throwable;
@@ -23,7 +24,7 @@ class DisplayHtmlRenderer
     private const TIMEOUT = 25;
 
     /** Clés d'une zone, comme le Pi les attend */
-    private const ZONE_KEYS = ['text', 'x', 'baseline', 'width', 'size', 'color', 'font', 'align', 'page'];
+    private const ZONE_KEYS = ['text', 'x', 'baseline', 'width', 'size', 'color', 'font', 'font_url', 'align', 'page'];
 
     /**
      * @throws RuntimeException HTML refusé, avec un message pour l'utilisateur
@@ -47,6 +48,7 @@ class DisplayHtmlRenderer
                 (string) DisplayPayload::MAX_IMAGES,
                 // Pour l'exemple de l'aperçu ; le mur affiche l'heure du Pi
                 (string) config('app.timezone'),
+                json_encode($this->fontsUsedBy($html), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             ]);
         } catch (Throwable $e) {
             report($e);
@@ -81,5 +83,19 @@ class DisplayHtmlRenderer
         );
 
         return new HtmlRendering(array_values($pages), $zones, array_values($previews));
+    }
+
+    /**
+     * Polices de la bibliothèque dont le nom apparaît dans le HTML.
+     *
+     * @return list<array{name: string, path: string, url: string}>
+     */
+    private function fontsUsedBy(string $html): array
+    {
+        return LibraryFont::query()->orderBy('name')->get()
+            ->filter(fn (LibraryFont $font): bool => mb_stripos($html, $font->name) !== false && is_file($font->path()))
+            ->map(fn (LibraryFont $font): array => ['name' => $font->name, 'path' => $font->path(), 'url' => $font->url()])
+            ->values()
+            ->all();
     }
 }

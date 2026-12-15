@@ -7,12 +7,13 @@ use App\Enums\DisplayFont;
 use App\Enums\DisplayPriority;
 use App\Enums\ImageFit;
 use App\Enums\ImagePosition;
+use App\Models\LibraryFont;
 use InvalidArgumentException;
 
 /**
  * Payload MQTT strictement conforme au contrat Raspberry Pi :
  * {"type":"text"|"image"|"color"|"clear","content":"...","duration"?:int,"priority":"normal"|"high"}
- * type=text accepte aussi "font_size"?:int, "font"?:string et "color"?:[r,g,b] ; type=image accepte
+ * type=text accepte aussi "font_size"?:int, "font"?:string (+ "font_url" pour une police de la bibliothèque) et "color"?:[r,g,b] ; type=image accepte
  * "fit"?:string, "position"?:string, "background"?:[r,g,b] et "images"?:[url, …] (en boucle, duration secondes chacune). Absents, le Pi applique son config.yaml.
  */
 final class DisplayPayload
@@ -30,7 +31,7 @@ final class DisplayPayload
         public readonly ?int $duration = null,
         public readonly DisplayPriority $priority = DisplayPriority::Normal,
         public readonly ?int $fontSize = null,
-        public readonly ?DisplayFont $font = null,
+        public readonly DisplayFont|LibraryFont|null $font = null,
         /** @var array{int, int, int}|null */
         public readonly ?array $textColor = null,
         public readonly ?ImageFit $fit = null,
@@ -62,7 +63,7 @@ final class DisplayPayload
         ?int $duration = null,
         DisplayPriority $priority = DisplayPriority::Normal,
         ?int $fontSize = null,
-        ?DisplayFont $font = null,
+        DisplayFont|LibraryFont|null $font = null,
         ?string $color = null,
     ): self {
         $text = trim($text);
@@ -217,8 +218,12 @@ final class DisplayPayload
             $payload['font_size'] = $this->fontSize;
         }
 
-        if ($this->font !== null) {
+        if ($this->font instanceof DisplayFont) {
             $payload['font'] = $this->font->value;
+        } elseif ($this->font instanceof LibraryFont) {
+            // Le Pi télécharge la police, puis la garde
+            $payload['font'] = $this->font->name;
+            $payload['font_url'] = $this->font->url();
         }
 
         if ($this->textColor !== null) {
