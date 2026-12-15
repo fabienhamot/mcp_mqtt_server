@@ -16,6 +16,7 @@ use App\Services\DisplayHtmlRenderer;
 use App\Services\DisplayImageConverter;
 use App\Services\DisplayImageStore;
 use App\Services\DisplayPayload;
+use App\Services\HtmlRendering;
 use App\Support\DeviceCapabilityCatalog;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -357,8 +358,8 @@ class DeviceResource extends Resource
                     ->form([
                         Forms\Components\Textarea::make('html')
                             ->label('HTML')
-                            ->helperText('Écran : 448 × 128 pixels. Un contenu trop long est découpé en pages, '.DisplayPayload::MAX_IMAGES.' au maximum. Sans JavaScript ; images en « data: » seulement.')
-                            ->placeholder('<div style="text-align:center"><b style="color:#fc0; font-size:40px">Bienvenue</b><br>Réunion à 14 h</div>')
+                            ->helperText('Écran : 448 × 128 pixels. Un contenu trop long est découpé en pages, '.DisplayPayload::MAX_IMAGES.' au maximum. Sans JavaScript ; images en « data: » seulement. Macros mises à jour par l\'écran : {time}, {date}, {weekday}, {month}, {year}, {countdown:2026-12-25 18:00}.')
+                            ->placeholder('<div style="text-align:center"><b style="color:#fc0; font-size:40px">Bienvenue</b><br>Il est {time}</div>')
                             ->required()
                             ->rows(8)
                             // Un aperçu qui ne correspond plus au texte serait trompeur
@@ -371,7 +372,11 @@ class DeviceResource extends Resource
                                     ->icon('heroicon-o-eye')
                                     ->action(function (Forms\Get $get, Forms\Set $set, Forms\Components\Actions\Action $action): void {
                                         $set('preview', null);
-                                        $set('preview', array_map(base64_encode(...), self::renderHtml((string) $get('html'), $action)));
+                                        $rendering = self::renderHtml((string) $get('html'), $action);
+                                        $set('preview', [
+                                            'pages' => array_map(base64_encode(...), $rendering->previewPages()),
+                                            'live' => $rendering->zones !== [],
+                                        ]);
                                     }),
                             ),
                         Forms\Components\Placeholder::make('preview')
@@ -391,13 +396,14 @@ class DeviceResource extends Resource
                     ])
                     ->action(function (Device $record, array $data, Tables\Actions\Action $action): void {
                         $store = app(DisplayImageStore::class);
-                        $urls = array_map(fn (string $png): string => $store->store($png), self::renderHtml($data['html'], $action));
+                        $rendering = self::renderHtml($data['html'], $action);
+                        $urls = array_map(fn (string $png): string => $store->store($png), $rendering->pages);
                         $duration = filled($data['duration'] ?? null) ? (int) $data['duration'] : null;
                         $priority = DisplayPriority::from($data['priority'] ?? 'normal');
 
                         self::sendPayload($record, count($urls) > 1
-                            ? DisplayPayload::slideshow($urls, $duration ?: self::SLIDESHOW_SECONDS, $priority)
-                            : DisplayPayload::image($urls[0], $duration, $priority));
+                            ? DisplayPayload::slideshow($urls, $duration ?: self::SLIDESHOW_SECONDS, $priority, zones: $rendering->zones)
+                            : DisplayPayload::image($urls[0], $duration, $priority, zones: $rendering->zones));
                     }),
                 Tables\Actions\Action::make('sendColor')
                     ->label('Couleur')
@@ -469,10 +475,8 @@ class DeviceResource extends Resource
 
     /**
      * Convertit le HTML en pages PNG ; s'il est refusé, garde le formulaire ouvert.
-     *
-     * @return non-empty-list<string>
      */
-    private static function renderHtml(string $html, Tables\Actions\Action|Forms\Components\Actions\Action $action): array
+    private static function renderHtml(string $html, Tables\Actions\Action|Forms\Components\Actions\Action $action): HtmlRendering
     {
         try {
             return app(DisplayHtmlRenderer::class)->render($html);
@@ -483,13 +487,15 @@ class DeviceResource extends Resource
     }
 
     /**
-     * @param  array<mixed>  $pages  PNG en base64
+     * @param  array<mixed>  $preview  pages (PNG en base64) et live (macros présentes)
      */
-    private static function previewPages(array $pages): HtmlString
+    private static function previewPages(array $preview): HtmlString
     {
-        $images = '';
+        $images = ($preview['live'] ?? false)
+            ? '<p style="margin-bottom:8px; font-size:0.875rem; opacity:0.8">Heure d\'exemple : l\'écran affiche la sienne et la met à jour.</p>'
+            : '';
 
-        foreach (array_values($pages) as $index => $page) {
+        foreach (array_values((array) ($preview['pages'] ?? [])) as $index => $page) {
             $images .= '<img src="data:image/png;base64,'.e((string) $page).'" alt="Page '.($index + 1)
                 .'" style="display:block; width:100%; max-width:448px; margin-bottom:8px; border:1px solid #71717a">';
         }

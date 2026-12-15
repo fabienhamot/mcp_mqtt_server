@@ -22,12 +22,13 @@ class DisplayHtmlRenderer
     /** Au-delà de la limite de calcul du script (15 s), pour qu'il s'arrête de lui-même. */
     private const TIMEOUT = 25;
 
+    /** Clés d'une zone, comme le Pi les attend */
+    private const ZONE_KEYS = ['text', 'x', 'baseline', 'width', 'size', 'color', 'font', 'align', 'page'];
+
     /**
-     * @return non-empty-list<string> contenu des PNG, dans l'ordre des pages
-     *
      * @throws RuntimeException HTML refusé, avec un message pour l'utilisateur
      */
-    public function render(string $html): array
+    public function render(string $html): HtmlRendering
     {
         if (trim($html) === '') {
             throw new RuntimeException('Le HTML est vide.');
@@ -44,6 +45,8 @@ class DisplayHtmlRenderer
                 (string) DisplayImageConverter::SCREEN_WIDTH,
                 (string) DisplayImageConverter::SCREEN_HEIGHT,
                 (string) DisplayPayload::MAX_IMAGES,
+                // Pour l'exemple de l'aperçu ; le mur affiche l'heure du Pi
+                (string) config('app.timezone'),
             ]);
         } catch (Throwable $e) {
             report($e);
@@ -64,13 +67,19 @@ class DisplayHtmlRenderer
         }
 
         $pages = array_map(base64_decode(...), $answer['pages'] ?? []);
+        $previews = array_map(base64_decode(...), $answer['previews'] ?? []);
 
-        if ($pages === []) {
+        if ($pages === [] || ($previews !== [] && count($previews) !== count($pages))) {
             report(new RuntimeException('Conversion HTML : '.mb_substr($result->errorOutput(), -500)));
 
             throw new RuntimeException('Le HTML est trop complexe pour être converti.');
         }
 
-        return $pages;
+        $zones = array_map(
+            fn (array $zone): array => array_intersect_key($zone, array_flip(self::ZONE_KEYS)),
+            array_values(array_filter($answer['zones'] ?? [], is_array(...))),
+        );
+
+        return new HtmlRendering(array_values($pages), $zones, array_values($previews));
     }
 }

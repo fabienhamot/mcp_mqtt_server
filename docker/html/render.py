@@ -1,20 +1,27 @@
 """Transforme le HTML lu sur l'entrée standard en pages PNG de la taille de l'écran.
 
-Écrit {"pages": [PNG en base64, …]} ou {"error": "message pour l'utilisateur"}.
-Arguments : largeur, hauteur, nombre de pages maximum.
+Écrit {"pages": [PNG en base64, …], "zones": […], "previews": […]} ou {"error": "…"}.
+Arguments : largeur, hauteur, nombre de pages maximum, fuseau horaire de l'aperçu.
+
+Les macros du texte ({time}, {date}…, mêmes règles que src/macros.py sur le Pi)
+deviennent des zones : les pages sont dessinées sans elles, et le Pi écrit leur
+texte à jour par-dessus. « previews » montre les pages avec un exemple de valeur.
 
 Le HTML n'est pas fiable : aucun fichier ni adresse n'est chargé (seules les images
 « data: » le sont), et le processus a un temps et une mémoire limités.
 """
 
 import base64
+import html
 import json
 import re
 import resource
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 CPU_SECONDS = 15
 MEMORY_BYTES = 768 * 1024 * 1024
@@ -35,11 +42,144 @@ body { display: grid; align-content: center; height: %dpx }
 """
 
 
+# Texte caché : la page garde sa place, le Pi l'écrit
+HIDDEN_MACROS_CSS = "[data-led-macro] { color: transparent !important; text-shadow: none !important }"
+MAX_ZONES = 40
+
+MACRO = re.compile(r"\{\{|\}\}|\{([A-Za-z]\w*)(?::([^{}]*))?\}")
+# Commentaires, styles et scripts, puis balises : les macros ne sont cherchées qu'entre elles
+MARKUP = re.compile(r"<!--.*?-->|<(style|script|textarea|title)\b.*?</\1\s*>|<[^>]*>", re.S | re.I)
+
+WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+MONTHS = (
+    "janvier", "février", "mars", "avril", "mai", "juin",
+    "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+)
+SHORT_MONTHS = (
+    "janv.", "févr.", "mars", "avr.", "mai", "juin",
+    "juil.", "août", "sept.", "oct.", "nov.", "déc.",
+)
+
+
 class Refused(Exception):
     """Erreur expliquée à l'utilisateur."""
 
 
-def render(source: str, width: int, height: int, max_pages: int) -> list[bytes]:
+def strftime(pattern: str, now: datetime) -> str:
+    names = {
+        "%A": WEEKDAYS[now.weekday()],
+        "%a": WEEKDAYS[now.weekday()][:3] + ".",
+        "%B": MONTHS[now.month - 1],
+        "%b": SHORT_MONTHS[now.month - 1],
+    }
+    parts = [re.sub(r"%[AaBb]", lambda m: names[m.group()].replace("%", "%%"), part) for part in pattern.split("%%")]
+    return now.strftime("%%".join(parts))
+
+
+def countdown(argument: str | None, now: datetime) -> str:
+    if not argument:
+        raise ValueError("date manquante")
+    seconds = max(0, int((datetime.fromisoformat(argument.strip()) - now.replace(tzinfo=None)).total_seconds()))
+    days, rest = divmod(seconds, 86400)
+    hours, rest = divmod(rest, 3600)
+    return f"{days} j {hours} h" if days else f"{hours:02d}:{rest // 60:02d}:{rest % 60:02d}"
+
+
+MACROS = {
+    "time": lambda argument, now: strftime(argument or "%H:%M", now),
+    "date": lambda argument, now: strftime(argument or "%d/%m/%Y", now),
+    "weekday": lambda _argument, now: WEEKDAYS[now.weekday()],
+    "month": lambda _argument, now: MONTHS[now.month - 1],
+    "year": lambda _argument, now: str(now.year),
+    "countdown": countdown,
+}
+
+
+def mark_macros(source: str, now: datetime) -> tuple[str, list[str]]:
+    """Entoure chaque macro du texte d'un élément repérable, garni d'une valeur d'exemple."""
+    macros: list[str] = []
+
+    def replace(match: re.Match[str]) -> str:
+        if match.group() in ("{{", "}}"):
+            return match.group()[0]
+        name, argument = match.group(1), match.group(2)
+        macro = MACROS.get(name.lower())
+        if macro is None:
+            return match.group()
+        argument = None if argument is None else html.unescape(argument)
+        try:
+            sample = macro(argument, now)
+        except ValueError:
+            return match.group()
+        if name[0].isupper():
+            sample = sample[:1].upper() + sample[1:]
+        text = html.unescape(match.group())
+        if len(text) > 200:
+            raise Refused("Une macro dépasse 200 caractères.")
+        macros.append(text)
+        return f'<span data-led-macro="{len(macros) - 1}" style="white-space: nowrap">{html.escape(sample)}</span>'
+
+    pieces = []
+    position = 0
+    for tag in MARKUP.finditer(source):
+        pieces.append(MACRO.sub(replace, source[position:tag.start()]))
+        pieces.append(tag.group())
+        position = tag.end()
+    pieces.append(MACRO.sub(replace, source[position:]))
+    if len(macros) > MAX_ZONES:
+        raise Refused(f"Trop de macros : {len(macros)}, {MAX_ZONES} au maximum.")
+    return "".join(pieces), macros
+
+
+def zones_of(document, macros: list[str]) -> list[dict]:
+    """Position et style de chaque macro, page par page, pour que le Pi l'écrive au même endroit."""
+    zones = []
+
+    def walk(box, page: int) -> None:
+        element = getattr(box, "element", None)
+        index = element.get("data-led-macro") if element is not None and hasattr(element, "get") else None
+        if index is not None and type(box).__name__ == "TextBox":
+            style = box.style
+            family = " ".join(style["font_family"]).lower()
+            font = "mono" if "mono" in family else "serif" if "serif" in family and "sans" not in family else "sans"
+            align = str(style["text_align_all"])
+            red, green, blue = (round(channel * 255) for channel in style["color"].to("srgb").coordinates)
+            zones.append({
+                "text": macros[int(index)],
+                "x": round(box.position_x),
+                "baseline": round(box.position_y + box.baseline),
+                "width": round(box.width),
+                "size": max(4, min(256, round(style["font_size"]))),
+                "color": [red, green, blue],
+                "font": font + ("-bold" if style["font_weight"] >= 600 else ""),
+                "align": "center" if align == "center" else "right" if align in ("right", "end") else "left",
+                "page": page,
+            })
+            return
+        for child in getattr(box, "children", None) or []:
+            walk(child, page)
+
+    for page, document_page in enumerate(document.pages):
+        walk(document_page._page_box, page)
+    return zones
+
+
+def render(source: str, width: int, height: int, max_pages: int, timezone: str = "UTC") -> dict:
+    """Pages à envoyer, zones des macros, et pages de l'aperçu."""
+    try:
+        now = datetime.now(ZoneInfo(timezone))
+    except (ValueError, KeyError):
+        now = datetime.now(ZoneInfo("UTC"))
+    marked, macros = mark_macros(source, now)
+    if not macros:
+        return {"pages": draw(marked, width, height, max_pages)}
+    # Même mise en page : seule la couleur des macros change
+    previews, zones = draw(marked, width, height, max_pages, collect=macros)
+    pages = draw(marked, width, height, max_pages, HIDDEN_MACROS_CSS)
+    return {"pages": pages, "zones": zones, "previews": previews}
+
+
+def draw(source: str, width: int, height: int, max_pages: int, extra_css: str = "", collect: list[str] | None = None):
     from weasyprint import CSS, HTML
     from weasyprint.urls import URLFetcher
 
@@ -49,7 +189,7 @@ def render(source: str, width: int, height: int, max_pages: int) -> list[bytes]:
         sheets = [CSS(string=text, url_fetcher=fetcher) for text in css]
         return HTML(string=markup, url_fetcher=fetcher).render(stylesheets=sheets)
 
-    base = BASE_CSS % (width, height)
+    base = BASE_CSS % (width, height) + extra_css
     document = layout(source, base)
     if len(document.pages) > max_pages:
         raise Refused(f"Le contenu est trop long : {len(document.pages)} pages, {max_pages} maximum.")
@@ -71,7 +211,8 @@ def render(source: str, width: int, height: int, max_pages: int) -> list[bytes]:
             stdout=subprocess.DEVNULL,
             timeout=CPU_SECONDS,
         )
-        return [path.read_bytes() for path in sorted(Path(folder).glob("page-*.png"))]
+        pages = [path.read_bytes() for path in sorted(Path(folder).glob("page-*.png"))]
+    return pages if collect is None else (pages, zones_of(document, collect))
 
 
 def main() -> int:
@@ -79,13 +220,17 @@ def main() -> int:
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
     width, height, max_pages = map(int, sys.argv[1:4])
+    timezone = sys.argv[4] if len(sys.argv) > 4 else "UTC"
     source = sys.stdin.buffer.read().decode("utf-8", "replace")
     try:
-        pages = render(source, width, height, max_pages)
+        result = render(source, width, height, max_pages, timezone)
     except Refused as exc:
         json.dump({"error": str(exc)}, sys.stdout)
         return 0
-    json.dump({"pages": [base64.b64encode(page).decode("ascii") for page in pages]}, sys.stdout)
+    for key in ("pages", "previews"):
+        if key in result:
+            result[key] = [base64.b64encode(page).decode("ascii") for page in result[key]]
+    json.dump(result, sys.stdout)
     return 0
 
 

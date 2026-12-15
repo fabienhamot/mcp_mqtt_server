@@ -39,6 +39,8 @@ final class DisplayPayload
         public readonly ?array $background = null,
         /** @var list<string> adresses d'une suite en boucle, vide pour une seule image */
         public readonly array $images = [],
+        /** @var list<array<string, mixed>> textes à macros que le Pi écrit sur les images (page = rang dans la suite) */
+        public readonly array $zones = [],
     ) {
         if (! in_array($type, [DisplayAction::Text, DisplayAction::Image, DisplayAction::Color, DisplayAction::Clear], true)) {
             throw new InvalidArgumentException("Type MQTT non supporté : {$type->value}");
@@ -79,6 +81,7 @@ final class DisplayPayload
         ?ImageFit $fit = null,
         ?ImagePosition $position = null,
         ?string $background = null,
+        array $zones = [],
     ): self {
         if (! preg_match('#^https?://#i', $imageUrl)) {
             throw new InvalidArgumentException('image_url doit être une URL http(s).');
@@ -92,6 +95,7 @@ final class DisplayPayload
             fit: $fit,
             position: $position,
             background: self::parseColor($background),
+            zones: $zones,
         );
     }
 
@@ -99,6 +103,7 @@ final class DisplayPayload
      * Images affichées en boucle jusqu'au prochain message, $duration secondes chacune.
      *
      * @param  list<string>  $imageUrls
+     * @param  list<array<string, mixed>>  $zones
      */
     public static function slideshow(
         array $imageUrls,
@@ -107,6 +112,7 @@ final class DisplayPayload
         ?ImageFit $fit = null,
         ?ImagePosition $position = null,
         ?string $background = null,
+        array $zones = [],
     ): self {
         if (count($imageUrls) < 2 || count($imageUrls) > self::MAX_IMAGES) {
             throw new InvalidArgumentException('Une suite contient de 2 à '.self::MAX_IMAGES.' images.');
@@ -127,6 +133,7 @@ final class DisplayPayload
             fit: $fit,
             position: $position,
             background: self::parseColor($background),
+            zones: $zones,
             images: $imageUrls,
         );
     }
@@ -232,6 +239,10 @@ final class DisplayPayload
 
         if ($this->images !== []) {
             $payload['images'] = $this->images;
+        }
+
+        if ($this->zones !== []) {
+            $payload['zones'] = $this->zones;
         }
 
         return $payload;
