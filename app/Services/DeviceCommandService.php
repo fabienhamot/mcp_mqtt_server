@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Enums\DisplayFont;
 use App\Models\Device;
 use App\Models\DisplayLog;
+use App\Models\LibraryFont;
 use App\Models\User;
 use App\Support\DeviceCapabilityCatalog;
 use Illuminate\Support\Facades\DB;
@@ -46,8 +48,19 @@ class DeviceCommandService
             );
         }
 
+        // Police de la bibliothèque : hors de la liste figée dans les capabilities de l'écran
+        $libraryFont = $this->libraryFont($device, $definition, $params);
+        if ($libraryFont !== null) {
+            unset($params['font']);
+        }
+
         $validated = $this->validateParams($definition['params'] ?? [], $params);
         $payload = $this->buildPayload($definition['payload'] ?? [], $validated);
+
+        if ($libraryFont !== null && is_array($payload)) {
+            $payload['font'] = $libraryFont->name;
+            $payload['font_url'] = $libraryFont->url();
+        }
         $topic = $this->resolveTopic($device, $definition);
         $retain = (bool) ($definition['retain'] ?? false);
 
@@ -95,6 +108,24 @@ class DeviceCommandService
                 'log_id' => $log->id,
             ];
         });
+    }
+
+    /**
+     * Police de la bibliothèque demandée dans font, pour un texte d'écran LED.
+     *
+     * @param  array<string, mixed>  $definition
+     * @param  array<string, mixed>  $params
+     */
+    private function libraryFont(Device $device, array $definition, array $params): ?LibraryFont
+    {
+        $font = $params['font'] ?? null;
+
+        if ($device->type !== 'led_display' || ($definition['payload']['type'] ?? null) !== 'text'
+            || ! is_string($font) || in_array($font, DisplayFont::choices(), true)) {
+            return null;
+        }
+
+        return app(FontLibrary::class)->named($font);
     }
 
     /**
