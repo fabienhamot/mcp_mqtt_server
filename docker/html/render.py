@@ -1,7 +1,8 @@
 """Transforme le HTML lu sur l'entrée standard en pages PNG de la taille de l'écran.
 
 Écrit {"pages": [PNG en base64, …], "zones": […], "previews": […]} ou {"error": "…"}.
-Arguments : largeur, hauteur, nombre de pages maximum, fuseau horaire de l'aperçu.
+Arguments : largeur, hauteur, nombre de pages maximum, fuseau horaire de l'aperçu,
+polices de la bibliothèque en JSON ([{"name", "path", "url"}], seuls fichiers lisibles).
 
 Les macros du texte ({time}, {date}…, mêmes règles que src/macros.py sur le Pi)
 deviennent des zones : les pages sont dessinées sans elles, et le Pi écrit leur
@@ -131,7 +132,21 @@ def mark_macros(source: str, now: datetime) -> tuple[str, list[str]]:
     return "".join(pieces), macros
 
 
-def zones_of(document, macros: list[str]) -> list[dict]:
+def font_faces(fonts: list[dict]) -> str:
+    """Règles @font-face des polices de la bibliothèque.
+
+    Un seul fichier par police, déclaré pour chaque graisse : sinon WeasyPrint
+    grossirait lui-même le gras, et le Pi, qui utilise le fichier tel quel, non.
+    """
+    return "".join(
+        f'@font-face {{ font-family: "{font["name"]}"; src: url("{Path(font["path"]).as_uri()}");'
+        f" font-weight: {weight} }}\n"
+        for font in fonts
+        for weight in range(100, 1000, 100)
+    )
+
+
+def zones_of(document, macros: list[str], fonts: list[dict]) -> list[dict]:
     """Position et style de chaque macro, page par page, pour que le Pi l'écrive au même endroit."""
     zones = []
 
@@ -142,6 +157,9 @@ def zones_of(document, macros: list[str]) -> list[dict]:
             style = box.style
             family = " ".join(style["font_family"]).lower()
             font = "mono" if "mono" in family else "serif" if "serif" in family and "sans" not in family else "sans"
+            font += "-bold" if style["font_weight"] >= 600 else ""
+            # Police de la bibliothèque : la première demandée, comme WeasyPrint
+            library = {item["name"].casefold(): item for item in fonts}.get(str(style["font_family"][0]).casefold())
             align = str(style["text_align_all"])
             red, green, blue = (round(channel * 255) for channel in style["color"].to("srgb").coordinates)
             zones.append({
@@ -151,7 +169,8 @@ def zones_of(document, macros: list[str]) -> list[dict]:
                 "width": round(box.width),
                 "size": max(4, min(256, round(style["font_size"]))),
                 "color": [red, green, blue],
-                "font": font + ("-bold" if style["font_weight"] >= 600 else ""),
+                "font": library["name"] if library else font,
+                **({"font_url": library["url"]} if library else {}),
                 "align": "center" if align == "center" else "right" if align in ("right", "end") else "left",
                 "page": page,
             })
@@ -164,30 +183,57 @@ def zones_of(document, macros: list[str]) -> list[dict]:
     return zones
 
 
-def render(source: str, width: int, height: int, max_pages: int, timezone: str = "UTC") -> dict:
+def render(
+    source: str, width: int, height: int, max_pages: int, timezone: str = "UTC", fonts: list[dict] | None = None
+) -> dict:
     """Pages à envoyer, zones des macros, et pages de l'aperçu."""
     try:
         now = datetime.now(ZoneInfo(timezone))
     except (ValueError, KeyError):
         now = datetime.now(ZoneInfo("UTC"))
+    fonts = fonts or []
+    faces = font_faces(fonts)
+    files = {Path(font["path"]).as_uri() for font in fonts}
     marked, macros = mark_macros(source, now)
     if not macros:
-        return {"pages": draw(marked, width, height, max_pages)}
+        return {"pages": draw(marked, width, height, max_pages, faces, files=files)}
     # Même mise en page : seule la couleur des macros change
-    previews, zones = draw(marked, width, height, max_pages, collect=macros)
-    pages = draw(marked, width, height, max_pages, HIDDEN_MACROS_CSS)
+    previews, zones = draw(marked, width, height, max_pages, faces, collect=macros, files=files, fonts=fonts)
+    pages = draw(marked, width, height, max_pages, faces + HIDDEN_MACROS_CSS, files=files)
     return {"pages": pages, "zones": zones, "previews": previews}
 
 
-def draw(source: str, width: int, height: int, max_pages: int, extra_css: str = "", collect: list[str] | None = None):
+def draw(
+    source: str,
+    width: int,
+    height: int,
+    max_pages: int,
+    extra_css: str = "",
+    collect: list[str] | None = None,
+    files: set[str] | None = None,
+    fonts: list[dict] | None = None,
+):
     from weasyprint import CSS, HTML
+    from weasyprint.text.fonts import FontConfiguration
     from weasyprint.urls import URLFetcher
 
-    fetcher = URLFetcher(allowed_protocols=("data",))
+    allowed = files or set()
+
+    class Fetcher(URLFetcher):
+        """Images « data: », et les fichiers des polices de la bibliothèque, rien d'autre."""
+
+        def fetch(self, url, headers=None):
+            if url.lower().startswith("file:") and url not in allowed:
+                raise ValueError(f"Fichier refusé : {url}")
+            return super().fetch(url, headers)
+
+    fetcher = Fetcher(allowed_protocols=("data", "file"))
 
     def layout(markup: str, *css: str):
-        sheets = [CSS(string=text, url_fetcher=fetcher) for text in css]
-        return HTML(string=markup, url_fetcher=fetcher).render(stylesheets=sheets)
+        # Sans elle, les @font-face sont ignorées
+        font_config = FontConfiguration()
+        sheets = [CSS(string=text, url_fetcher=fetcher, font_config=font_config) for text in css]
+        return HTML(string=markup, url_fetcher=fetcher).render(stylesheets=sheets, font_config=font_config)
 
     base = BASE_CSS % (width, height) + extra_css
     document = layout(source, base)
@@ -212,7 +258,7 @@ def draw(source: str, width: int, height: int, max_pages: int, extra_css: str = 
             timeout=CPU_SECONDS,
         )
         pages = [path.read_bytes() for path in sorted(Path(folder).glob("page-*.png"))]
-    return pages if collect is None else (pages, zones_of(document, collect))
+    return pages if collect is None else (pages, zones_of(document, collect, fonts or []))
 
 
 def main() -> int:
@@ -221,9 +267,10 @@ def main() -> int:
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
     width, height, max_pages = map(int, sys.argv[1:4])
     timezone = sys.argv[4] if len(sys.argv) > 4 else "UTC"
+    fonts = json.loads(sys.argv[5]) if len(sys.argv) > 5 else []
     source = sys.stdin.buffer.read().decode("utf-8", "replace")
     try:
-        result = render(source, width, height, max_pages, timezone)
+        result = render(source, width, height, max_pages, timezone, fonts)
     except Refused as exc:
         json.dump({"error": str(exc)}, sys.stdout)
         return 0

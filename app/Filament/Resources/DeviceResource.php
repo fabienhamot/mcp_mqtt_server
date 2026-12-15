@@ -9,6 +9,7 @@ use App\Enums\ImagePosition;
 use App\Filament\Resources\DeviceResource\Pages;
 use App\Filament\Resources\DeviceResource\RelationManagers;
 use App\Models\Device;
+use App\Models\LibraryFont;
 use App\Models\User;
 use App\Services\DeviceCommandService;
 use App\Services\DisplayCommandService;
@@ -258,10 +259,7 @@ class DeviceResource extends Resource
                             ->label('Taille')
                             ->placeholder('Par défaut (réglage de l\'écran)'),
                         Forms\Components\Select::make('font')
-                            ->options(array_combine(
-                                array_column(DisplayFont::cases(), 'value'),
-                                array_column(DisplayFont::cases(), 'value'),
-                            ))
+                            ->options(fn (): array => self::fontOptions())
                             ->label('Police')
                             ->placeholder('Par défaut (réglage de l\'écran)'),
                         Forms\Components\ColorPicker::make('color')
@@ -274,7 +272,7 @@ class DeviceResource extends Resource
                             isset($data['duration']) && $data['duration'] !== '' ? (int) $data['duration'] : null,
                             DisplayPriority::from($data['priority'] ?? 'normal'),
                             filled($data['font_size'] ?? null) ? (int) $data['font_size'] : null,
-                            DisplayFont::tryFrom((string) ($data['font'] ?? '')),
+                            self::chosenFont($data['font'] ?? null),
                             $data['color'] ?? null,
                         ));
                     }),
@@ -501,6 +499,33 @@ class DeviceResource extends Resource
         }
 
         return new HtmlString($images);
+    }
+
+    /**
+     * Polices de l'écran, puis celles de la bibliothèque (clé « library:id »).
+     *
+     * @return array<string, array<string, string>>
+     */
+    private static function fontOptions(): array
+    {
+        $builtIn = array_column(DisplayFont::cases(), 'value');
+        $options = ['Écran' => array_combine($builtIn, $builtIn)];
+        $library = LibraryFont::query()->orderBy('name')->pluck('name', 'id');
+
+        if ($library->isNotEmpty()) {
+            $options['Bibliothèque'] = $library->mapWithKeys(fn (string $name, int $id): array => ["library:{$id}" => $name])->all();
+        }
+
+        return $options;
+    }
+
+    private static function chosenFont(?string $choice): DisplayFont|LibraryFont|null
+    {
+        if ($choice !== null && str_starts_with($choice, 'library:')) {
+            return LibraryFont::query()->find((int) substr($choice, 8));
+        }
+
+        return DisplayFont::tryFrom((string) $choice);
     }
 
     private static function sendPayload(Device $device, DisplayPayload $payload): void

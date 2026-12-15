@@ -2,13 +2,14 @@
 
 namespace App\Mcp\Tools;
 
-use App\Mcp\Concerns\RespondsWithJson;
 use App\Enums\DisplayFont;
 use App\Enums\DisplayPriority;
+use App\Mcp\Concerns\RespondsWithJson;
 use App\Services\DisplayCommandService;
 use App\Services\DisplayPayload;
+use App\Services\FontLibrary;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Validation\Rule;
+use Illuminate\JsonSchema\Types\Type;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -45,13 +46,16 @@ class DisplaySendTextTool extends Tool
             'duration' => ['nullable', 'integer', 'min:0', 'max:86400'],
             'priority' => ['nullable', 'string', 'in:normal,high'],
             'font_size' => ['nullable', 'integer', 'between:'.DisplayPayload::MIN_FONT_SIZE.','.DisplayPayload::MAX_FONT_SIZE],
-            'font' => ['nullable', 'string', Rule::in(DisplayFont::choices())],
+            'font' => ['nullable', 'string', 'max:64', function (string $attribute, mixed $value, \Closure $fail): void {
+                if (DisplayFont::tryFrom((string) $value) === null && $value !== DisplayFont::DEFAULT && app(FontLibrary::class)->named((string) $value) === null) {
+                    $fail('font doit être : '.implode(', ', DisplayFont::choices()).', ou le nom d\'une police de la bibliothèque.');
+                }
+            }],
         ], [
             'device_id.required' => 'Indiquez device_id (utilisez ListDevices pour le découvrir).',
             'text.required' => 'Indiquez le texte à afficher.',
             'priority.in' => 'priority doit être "normal" ou "high".',
             'font_size.between' => 'font_size doit être compris entre :min et :max.',
-            'font.in' => 'font doit être : '.implode(', ', DisplayFont::choices()).'.',
         ]);
 
         // scroll est accepté pour l'agent mais hors contrat MQTT :
@@ -65,7 +69,7 @@ class DisplaySendTextTool extends Tool
                 $validated['duration'] ?? null,
                 $priority,
                 isset($validated['font_size']) ? (int) $validated['font_size'] : null,
-                DisplayFont::tryFrom($validated['font'] ?? DisplayFont::DEFAULT),
+                DisplayFont::tryFrom($validated['font'] ?? DisplayFont::DEFAULT) ?? app(FontLibrary::class)->named($validated['font'] ?? null),
                 $validated['color'] ?? null,
             );
 
@@ -90,7 +94,7 @@ class DisplaySendTextTool extends Tool
     }
 
     /**
-     * @return array<string, \Illuminate\JsonSchema\Types\Type>
+     * @return array<string, Type>
      */
     public function schema(JsonSchema $schema): array
     {
@@ -112,8 +116,7 @@ class DisplaySendTextTool extends Tool
                 ->max(DisplayPayload::MAX_FONT_SIZE)
                 ->description('Taille du texte en pixels (optionnel, l\'écran fait 128 px de haut). Absent : taille réglée sur l\'écran.'),
             'font' => $schema->string()
-                ->enum(DisplayFont::choices())
-                ->description('Police (optionnel). "default" : police réglée sur l\'écran.')
+                ->description('Police (optionnel) : '.implode(', ', DisplayFont::choices()).', ou le nom d\'une police ajoutée dans la bibliothèque de l\'administration. "default" : police réglée sur l\'écran.')
                 ->default(DisplayFont::DEFAULT),
             'priority' => $schema->string()
                 ->enum(['normal', 'high'])
