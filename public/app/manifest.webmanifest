@@ -3,7 +3,7 @@
   "short_name": "Commande",
   "description": "Piloter l'écran LED et les appareils MQTT",
   "id": "./",
-  "start_url": "./",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
