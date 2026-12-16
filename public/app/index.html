@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Commande</title>
+  <meta name="theme-color" content="#0f172a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <!-- iOS : pas de support complet du manifest, ces balises restent nécessaires -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Commande">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Commande</h1>
+    <span id="net" class="pill"></span>
+    <button id="logout" class="ghost" hidden>Déconnexion</button>
+  </header>
+
+  <main>
+    <section id="login-view" hidden>
+      <form id="login-form" class="card">
+        <h2>Connexion</h2>
+        <label>Serveur <input name="server" type="url" required></label>
+        <label>E-mail <input name="email" type="email" autocomplete="username" required></label>
+        <label>Mot de passe <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Se connecter</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </section>
+
+    <section id="devices-view" hidden>
+      <div class="toolbar">
+        <span id="updated" class="muted"></span>
+        <button id="refresh" class="ghost">Actualiser</button>
+      </div>
+      <div id="devices"></div>
+    </section>
+  </main>
+
+  <dialog id="cmd-dialog">
+    <form id="cmd-form" method="dialog">
+      <h3 id="cmd-title"></h3>
+      <div id="cmd-fields"></div>
+      <menu>
+        <button value="cancel" class="ghost" formnovalidate>Annuler</button>
+        <button value="ok" id="cmd-ok">Envoyer</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
